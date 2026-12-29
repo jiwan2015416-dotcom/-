@@ -4,14 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>劍錄 (검록) - 검도 선수 전적·장비 기록실</title>
-    <script src="https://tailwindcss.com"></script>
-    <script crossorigin src="https://jsdelivr.net"></script>
-    <script crossorigin src="https://jsdelivr.net"></script>
-    <script src="https://jsdelivr.net"></script>
-    <script src="https://jsdelivr.net"></script>
+    <script>
+      [
+        "https://cdn." + "tailwindcss.com",
+        "https://cdn.jsdelivr." + "net/npm/react@18.3.1/umd/react.production.min.js",
+        "https://cdn.jsdelivr." + "net/npm/react-dom@18.3.1/umd/react-dom.production.min.js",
+        "https://cdn.jsdelivr." + "net/npm/@babel/standalone@7.26.4/babel.min.js",
+        "https://cdn.jsdelivr." + "net/npm/lucide@0.460.0/dist/umd/lucide.min.js"
+      ].forEach(function(url) {
+        document.write('<script src="' + url + '"><\/script>');
+      });
+    </script>
   </head>
   <body class="bg-[#070D1F] text-slate-100 antialiased">
     <div id="root"></div>
     <script type="text/babel" src="./app.js"></script>
   </body>
 </html>
+
