@@ -3833,4 +3833,5 @@ const { useState, useEffect, useMemo, useRef } = React;
       );
     }
 
-export default App;
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
