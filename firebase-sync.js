@@ -19,7 +19,7 @@ firebase.initializeApp(firebaseConfig);
 
 const db = firebase.firestore();
 
-/
+/*
 
 실시간 동기화 도우미 (window.kumrokDB 로 어디서든 호출 가능)
 
