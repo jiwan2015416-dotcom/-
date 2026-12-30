@@ -2392,10 +2392,9 @@ const { useState, useEffect, useMemo, useRef } = React;
       // ========================================================================
       const tabs = [
         { id: 'dashboard', label: '종합 기록실', icon: Trophy },
-        { id: 'records', label: '전적 기록', icon: Swords },
+        { id: 'records', label: '전적·분석', icon: Swords },
         { id: 'reflections', label: '도장 회고록', icon: BookOpen },
         { id: 'training', label: '내 수련', icon: Target },
-        { id: 'scout', label: '전력 분석', icon: BookOpen },
         { id: 'settings', label: '설정', icon: UserCog },
         { id: 'play', label: '놀거리', icon: Award },
         { id: 'dojo', label: '나의 도장', icon: Users },
