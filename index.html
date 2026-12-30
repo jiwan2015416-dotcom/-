@@ -3,22 +3,54 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="검도 선수의 시합 전적, 득점 부위 통계, 죽도·호구·도복 등 장비 사용 주기와 정비 기록을 관리하는 기록실"
+    />
     <title>劍錄 (검록) - 검도 선수 전적·장비 기록실</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
     <script>
+      tailwind = window.tailwind || {};
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['"Noto Sans KR"', "system-ui", "-apple-system", "sans-serif"],
+              serif: ['"Noto Serif KR"', "Georgia", "serif"]
+            }
+          }
+        }
+      };
+
       [
         "https://cdn." + "tailwindcss.com",
         "https://cdn.jsdelivr." + "net/npm/react@18.3.1/umd/react.production.min.js",
         "https://cdn.jsdelivr." + "net/npm/react-dom@18.3.1/umd/react-dom.production.min.js",
         "https://cdn.jsdelivr." + "net/npm/@babel/standalone@7.26.4/babel.min.js",
         "https://cdn.jsdelivr." + "net/npm/lucide@0.460.0/dist/umd/lucide.min.js"
-      ].forEach(function(url) {
+      ].forEach(function (url) {
         document.write('<script src="' + url + '"><\/script>');
       });
     </script>
   </head>
-  <body class="bg-[#070D1F] text-slate-100 antialiased">
+  <body class="bg-[#070D1F] text-slate-100 font-sans antialiased">
+    <noscript>
+      <div class="p-6 text-center text-sm text-amber-300">
+        이 페이지를 사용하려면 브라우저에서 JavaScript를 활성화해 주세요.
+      </div>
+    </noscript>
     <div id="root"></div>
-    <script type="text/babel" src="./app.js"></script>
+
+    <!--
+      참고: 브라우저 보안 정책상 file:// 프로토콜로 직접 열면
+      <script type="text/babel" src="./app.js">가 CORS로 차단될 수 있습니다.
+      로컬 서버(예: npx serve 또는 python -m http.server)로 실행해 주세요.
+    -->
+    <script type="text/babel" data-presets="react" src="./app.js"></script>
   </body>
 </html>
-
