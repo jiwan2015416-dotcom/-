@@ -3,7 +3,375 @@ const { useState, useEffect, useMemo, useRef } = React;
     
 
     // ============================================================================
-    // Lucide 아이콘 래퍼
+    // 실시간 검도 전광판 (흰색/빨강 클래식 방송 스타일 · 개인전 / 단체전 지원)
+    // ============================================================================
+    function KendoScoreboard({ match, tournamentTitle, defaultMode = 'INDIVIDUAL', onClose, onSaveResult }) {
+      const [mode, setMode] = useState(defaultMode); // 'INDIVIDUAL' | 'TEAM'
+      const [sec, setSec] = useState(180);
+      const [running, setRunning] = useState(false);
+      const [akaTeam, setAkaTeam] = useState(match.akaTeam || '청운검도관');
+      const [shiroTeam, setShiroTeam] = useState(match.shiroTeam || '상대검도관');
+      const [akaPts, setAkaPts] = useState(match.akaPts || []);
+      const [shiroPts, setShiroPts] = useState(match.shiroPts || []);
+      const [akaHansoku, setAkaHansoku] = useState(match.akaHansoku || 0);
+      const [shiroHansoku, setShiroHansoku] = useState(match.shiroHansoku || 0);
+      const [nextAka, setNextAka] = useState(match.nextAka || '');
+      const [nextShiro, setNextShiro] = useState(match.nextShiro || '');
+      const [events, setEvents] = useState(match.events || []);
+
+      // 단체전 상태 (선봉~주장 5인)
+      const [teamPosIdx, setTeamPosIdx] = useState(0);
+      const [teamBoard, setTeamBoard] = useState(() =>
+        TEAM_POSITIONS.map((pos, i) => ({
+          pos,
+          akaName: i === 0 ? match.aka : '',
+          shiroName: i === 0 ? match.shiro : '',
+          akaPts: [],
+          shiroPts: [],
+          akaHansoku: 0,
+          shiroHansoku: 0
+        }))
+      );
+
+      const fmt = (s) =>
+        `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+
+      const addEvent = (text) => {
+        setEvents((prev) => [{ time: fmt(sec), text }, ...prev]);
+      };
+
+      useEffect(() => {
+        if (!running) return;
+        const id = setInterval(() => {
+          setSec((s) => (s > 0 ? s - 1 : 0));
+        }, 1000);
+        return () => clearInterval(id);
+      }, [running]);
+
+      const curTeam = teamBoard[teamPosIdx];
+      const curAkaPts = mode === 'INDIVIDUAL' ? akaPts : curTeam.akaPts;
+      const curShiroPts = mode === 'INDIVIDUAL' ? shiroPts : curTeam.shiroPts;
+      const curAkaHansoku = mode === 'INDIVIDUAL' ? akaHansoku : curTeam.akaHansoku;
+      const curShiroHansoku = mode === 'INDIVIDUAL' ? shiroHansoku : curTeam.shiroHansoku;
+
+      const score = (side, code, label) => {
+        setRunning(false);
+        if (mode === 'INDIVIDUAL') {
+          if (side === 'aka') {
+            if (akaPts.length < 2) setAkaPts((p) => [...p, code]);
+            addEvent(`홍 ${match.aka} - ${label}`);
+          } else {
+            if (shiroPts.length < 2) setShiroPts((p) => [...p, code]);
+            addEvent(`백 ${match.shiro} - ${label}`);
+          }
+        } else {
+          setTeamBoard((prev) =>
+            prev.map((row, idx) => {
+              if (idx !== teamPosIdx) return row;
+              if (side === 'aka' && row.akaPts.length < 2) {
+                return { ...row, akaPts: [...row.akaPts, code] };
+              }
+              if (side === 'shiro' && row.shiroPts.length < 2) {
+                return { ...row, shiroPts: [...row.shiroPts, code] };
+              }
+              return row;
+            })
+          );
+          addEvent(`[${curTeam.pos}] ${side === 'aka' ? '홍' : '백'} ${label}`);
+        }
+      };
+
+      const hansoku = (side) => {
+        setRunning(false);
+        if (mode === 'INDIVIDUAL') {
+          if (side === 'aka') {
+            const next = akaHansoku + 1;
+            setAkaHansoku(next);
+            addEvent(`홍 ${match.aka} 반칙 ${next}회`);
+            if (next % 2 === 0 && shiroPts.length < 2) setShiroPts((p) => [...p, '반']);
+          } else {
+            const next = shiroHansoku + 1;
+            setShiroHansoku(next);
+            addEvent(`백 ${match.shiro} 반칙 ${next}회`);
+            if (next % 2 === 0 && akaPts.length < 2) setAkaPts((p) => [...p, '반']);
+          }
+        } else {
+          setTeamBoard((prev) =>
+            prev.map((row, idx) => {
+              if (idx !== teamPosIdx) return row;
+              if (side === 'aka') {
+                const next = row.akaHansoku + 1;
+                return {
+                  ...row,
+                  akaHansoku: next,
+                  shiroPts: next % 2 === 0 && row.shiroPts.length < 2 ? [...row.shiroPts, '반'] : row.shiroPts
+                };
+              }
+              const next = row.shiroHansoku + 1;
+              return {
+                ...row,
+                shiroHansoku: next,
+                akaPts: next % 2 === 0 && row.akaPts.length < 2 ? [...row.akaPts, '반'] : row.akaPts
+              };
+            })
+          );
+        }
+      };
+
+      const teamSummary = useMemo(() => {
+        let akaWins = 0;
+        let shiroWins = 0;
+        let akaTotalPts = 0;
+        let shiroTotalPts = 0;
+        teamBoard.forEach((r) => {
+          akaTotalPts += r.akaPts.length;
+          shiroTotalPts += r.shiroPts.length;
+          if (r.akaPts.length > r.shiroPts.length) akaWins += 1;
+          else if (r.shiroPts.length > r.akaPts.length) shiroWins += 1;
+        });
+        return { akaWins, shiroWins, akaTotalPts, shiroTotalPts };
+      }, [teamBoard]);
+
+      const getWinner = () => {
+        if (mode === 'INDIVIDUAL') {
+          if (akaPts.length > shiroPts.length) return match.aka;
+          if (shiroPts.length > akaPts.length) return match.shiro;
+          return '';
+        }
+        if (teamSummary.akaWins > teamSummary.shiroWins) return match.aka;
+        if (teamSummary.shiroWins > teamSummary.akaWins) return match.shiro;
+        if (teamSummary.akaTotalPts > teamSummary.shiroTotalPts) return match.aka;
+        if (teamSummary.shiroTotalPts > teamSummary.akaTotalPts) return match.shiro;
+        return '';
+      };
+
+      const resetCurrent = () => {
+        setRunning(false);
+        setSec(180);
+        if (mode === 'INDIVIDUAL') {
+          setAkaPts([]);
+          setShiroPts([]);
+          setAkaHansoku(0);
+          setShiroHansoku(0);
+        } else {
+          setTeamBoard((prev) =>
+            prev.map((row, idx) =>
+              idx === teamPosIdx ? { ...row, akaPts: [], shiroPts: [], akaHansoku: 0, shiroHansoku: 0 } : row
+            )
+          );
+        }
+      };
+
+      const ptBtn = 'py-2 px-2 rounded bg-[#172A5A] hover:bg-[#0C1433] text-white font-bold text-xs shadow';
+
+      return (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black p-3 sm:p-6 flex flex-col items-center justify-center">
+          <div className="w-full max-w-5xl space-y-4">
+            {/* 상단 컨트롤 바 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-white">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold flex items-center gap-1"
+              >
+                <ChevronLeft className="w-4 h-4" /> 대진표로 돌아가기
+              </button>
+              <div className="flex gap-1 bg-white/10 p-1 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setMode('INDIVIDUAL')}
+                  className={`px-3 py-1 rounded text-xs font-bold ${mode === 'INDIVIDUAL' ? 'bg-white text-black' : 'text-white/75'}`}
+                >
+                  개인전 전광판
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('TEAM')}
+                  className={`px-3 py-1 rounded text-xs font-bold ${mode === 'TEAM' ? 'bg-white text-black' : 'text-white/75'}`}
+                >
+                  단체전 전광판
+                </button>
+              </div>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRunning((r) => !r)}
+                  className="px-3 py-1.5 rounded-lg bg-[#E60023] hover:bg-[#C4001E] text-white text-xs font-bold"
+                >
+                  {running ? '일시정지' : '타이머 시작'}
+                </button>
+                <button
+                  type="button"
+                  onClick={resetCurrent}
+                  className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold"
+                >
+                  초기화
+                </button>
+              </div>
+            </div>
+
+            {/* 실제 전광판 프레임 (흰색/빨강 클래식 양식) */}
+            <div className="border-4 border-[#111] bg-black shadow-2xl select-none font-serif-kr">
+              {/* 상단 헤더 + 타이머 */}
+              <div className="flex items-stretch border-b-4 border-black">
+                <div className="flex-1 bg-white text-[#111] font-extrabold text-xl sm:text-3xl tracking-tight px-4 py-2.5 flex items-center justify-center text-center">
+                  {tournamentTitle || '검도대회 전광판'}
+                  {mode === 'TEAM' ? ` (${curTeam.pos})` : ''}
+                </div>
+                <div className="w-32 sm:w-44 bg-[#D90429] text-white font-black italic text-3xl sm:text-5xl flex items-center justify-center tracking-wider font-sans">
+                  {fmt(sec)}
+                </div>
+              </div>
+
+              {/* 메인 홍/백 선수 및 소속 영역 */}
+              <div className="grid grid-cols-2 border-b-4 border-black">
+                {/* 홍 (좌측 진한 빨강) */}
+                <div className="bg-[#C00018] text-white p-6 sm:p-10 flex flex-col items-center justify-center gap-4 border-r-2 border-black">
+                  <input
+                    type="text"
+                    value={akaTeam}
+                    onChange={(e) => setAkaTeam(e.target.value)}
+                    aria-label="홍 소속"
+                    className="bg-transparent text-center font-extrabold text-2xl sm:text-4xl tracking-wide w-full focus:outline-none border-b border-transparent focus:border-white/50"
+                  />
+                  <div className="font-black text-2xl sm:text-4xl tracking-wide text-white">
+                    {mode === 'INDIVIDUAL' ? match.aka : curTeam.akaName || match.aka}
+                  </div>
+                </div>
+                {/* 백 (우측 흰색) */}
+                <div className="bg-white text-[#111] p-6 sm:p-10 flex flex-col items-center justify-center gap-4 border-l-2 border-black">
+                  <input
+                    type="text"
+                    value={shiroTeam}
+                    onChange={(e) => setShiroTeam(e.target.value)}
+                    aria-label="백 소속"
+                    className="bg-transparent text-center font-extrabold text-2xl sm:text-4xl tracking-wide w-full focus:outline-none border-b border-transparent focus:border-black/30"
+                  />
+                  <div className="font-black text-2xl sm:text-4xl tracking-wide text-black">
+                    {mode === 'INDIVIDUAL' ? match.shiro : curTeam.shiroName || match.shiro}
+                  </div>
+                </div>
+              </div>
+
+              {/* 득점/반칙 6칸 (좌측 홍 3칸 / 우측 백 3칸) */}
+              <div className="grid grid-cols-6 bg-[#F8FAFC] border-b-4 border-black h-24 sm:h-32">
+                {[0, 1].map((i) => (
+                  <div key={`a-${i}`} className="border-r-2 border-black/30 flex items-center justify-center text-3xl sm:text-5xl font-black text-[#C00018]">
+                    {curAkaPts[i] || ''}
+                  </div>
+                ))}
+                <div className="border-r-4 border-black flex items-center justify-center text-2xl sm:text-4xl font-black text-[#C00018]">
+                  {'▲'.repeat(curAkaHansoku)}
+                </div>
+                <div className="border-r-2 border-black/30 flex items-center justify-center text-2xl sm:text-4xl font-black text-[#111]">
+                  {'▲'.repeat(curShiroHansoku)}
+                </div>
+                {[0, 1].map((i) => (
+                  <div key={`s-${i}`} className={`flex items-center justify-center text-3xl sm:text-5xl font-black text-[#111] ${i === 0 ? 'border-r-2 border-black/30' : ''}`}>
+                    {curShiroPts[i] || ''}
+                  </div>
+                ))}
+              </div>
+
+              {/* 하단 다음경기 바 */}
+              <div className="grid grid-cols-12 bg-[#EFECE6] text-[#1F2937] font-bold text-base sm:text-xl">
+                <div className="col-span-3 sm:col-span-2 px-3 py-2 border-r-2 border-black/25 flex items-center justify-center">
+                  다음경기
+                </div>
+                <div className="col-span-4 sm:col-span-5 px-3 py-2 border-r-2 border-black/25 flex items-center justify-center">
+                  <input
+                    type="text"
+                    placeholder="홍 다음 선수"
+                    value={nextAka}
+                    onChange={(e) => setNextAka(e.target.value)}
+                    className="bg-transparent text-center w-full focus:outline-none placeholder:text-[#1F2937]/40"
+                  />
+                </div>
+                <div className="col-span-5 sm:col-span-5 px-3 py-2 flex items-center justify-center">
+                  <input
+                    type="text"
+                    placeholder="백 다음 선수"
+                    value={nextShiro}
+                    onChange={(e) => setNextShiro(e.target.value)}
+                    className="bg-transparent text-center w-full focus:outline-none placeholder:text-[#1F2937]/40"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 단체전 순번 선택 & 요약표 */}
+            {mode === 'TEAM' && (
+              <div className="p-3 rounded-xl bg-white/10 text-white space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-white">
+                    단체전 스코어: 홍 {teamSummary.akaWins}승({teamSummary.akaTotalPts}본) : 백 {teamSummary.shiroWins}승({teamSummary.shiroTotalPts}본)
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {teamBoard.map((row, idx) => (
+                      <button
+                        key={row.pos}
+                        type="button"
+                        onClick={() => setTeamPosIdx(idx)}
+                        className={`px-2.5 py-1 rounded font-bold ${teamPosIdx === idx ? 'bg-white text-black' : 'bg-white/15 text-white'}`}
+                      >
+                        {row.pos} ({row.akaPts.length}:{row.shiroPts.length})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 하단 득점 입력 조작 패널 */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="p-3 rounded-xl bg-[#2A0B10] border border-[#C00018]/60 space-y-2">
+                <div className="text-xs font-bold text-white text-center">홍 (赤) 득점 입력</div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  <button type="button" className={ptBtn} onClick={() => score('aka', '머', '머리')}>머리</button>
+                  <button type="button" className={ptBtn} onClick={() => score('aka', '손', '손목')}>손목</button>
+                  <button type="button" className={ptBtn} onClick={() => score('aka', '허', '허리')}>허리</button>
+                  <button type="button" className={ptBtn} onClick={() => score('aka', '찌', '찌름')}>찌름</button>
+                  <button type="button" className="py-2 px-2 rounded bg-[#C00018] text-white font-bold text-xs" onClick={() => hansoku('aka')}>반칙</button>
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-[#1F2937] border border-white/40 space-y-2">
+                <div className="text-xs font-bold text-white text-center">백 (白) 득점 입력</div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  <button type="button" className={ptBtn} onClick={() => score('shiro', '머', '머리')}>머리</button>
+                  <button type="button" className={ptBtn} onClick={() => score('shiro', '손', '손목')}>손목</button>
+                  <button type="button" className={ptBtn} onClick={() => score('shiro', '허', '허리')}>허리</button>
+                  <button type="button" className={ptBtn} onClick={() => score('shiro', '찌', '찌름')}>찌름</button>
+                  <button type="button" className="py-2 px-2 rounded bg-[#C00018] text-white font-bold text-xs" onClick={() => hansoku('shiro')}>반칙</button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                disabled={!getWinner()}
+                onClick={() =>
+                  onSaveResult({
+                    akaPts: mode === 'INDIVIDUAL' ? akaPts : Array(teamSummary.akaWins).fill('승'),
+                    shiroPts: mode === 'INDIVIDUAL' ? shiroPts : Array(teamSummary.shiroWins).fill('승'),
+                    akaHansoku,
+                    shiroHansoku,
+                    events,
+                    winner: getWinner()
+                  })
+                }
+                className="px-6 py-2.5 rounded-xl bg-[#27AE60] hover:bg-[#219150] disabled:opacity-40 text-white font-bold text-sm shadow"
+              >
+                경기 결과 대진표에 반영하기
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ============================================================================
+    // 운영위원용 메뉴 (대회 만들기 + 자동 토너먼트 대진표 + 전광판 연동)
     // ============================================================================
     const LucideIcon = ({ name, className = 'w-4 h-4' }) => {
       const ref = useRef(null);
@@ -50,6 +418,7 @@ const { useState, useEffect, useMemo, useRef } = React;
     const Users = (p) => <LucideIcon name="Users" {...p} />;
     const Megaphone = (p) => <LucideIcon name="Megaphone" {...p} />;
     const Target = (p) => <LucideIcon name="Target" {...p} />;
+    const ClipboardList = (p) => <LucideIcon name="ClipboardList" {...p} />;
 
     // ============================================================================
     // 상수 및 도메인 헬퍼
@@ -72,6 +441,17 @@ const { useState, useEffect, useMemo, useRef } = React;
     ];
     const RANKS = ['무급', '초단', '2단', '3단', '4단', '5단', '6단', '7단', '8단'];
     const RECORD_NATURES = ['공식 대회', '자체 평가전', '교류전·연습경기'];
+    const TEAM_POSITIONS = ['선봉', '2위', '중견', '부장', '주장'];
+
+    const createEmptyTeamMembers = () =>
+      TEAM_POSITIONS.map((pos) => ({
+        pos,
+        myName: '',
+        oppName: '',
+        myPoints: [],
+        oppPoints: [],
+        result: 'DRAW'
+      }));
 
     const KENDO_QUOTES = [
       {
@@ -443,12 +823,13 @@ const { useState, useEffect, useMemo, useRef } = React;
         정성훈: '중단 중심이 높을 때 찌름 견제 유효.',
         오상민: '전진 압박 시 허리 열림 주의.'
       },
-      attendance: []
+      attendance: [],
+      tournaments: []
     });
 
     const emptyData = () => ({
       records: [], gears: [], promotions: [], schedules: [],
-      reflections: [], rivalNotes: {}, attendance: []
+      reflections: [], rivalNotes: {}, attendance: [], tournaments: []
     });
     const baseData = (id) => (id === GUEST_USER_ID ? createInitialPlayerData() : emptyData());
 
@@ -456,6 +837,259 @@ const { useState, useEffect, useMemo, useRef } = React;
       const [ask, setAsk] = useState(false);
       useEffect(() => { if (!ask) return; const t = setTimeout(() => setAsk(false), 4000); return () => clearTimeout(t); }, [ask]);
       return <button type="button" className={className} onClick={() => (ask ? (setAsk(false), onConfirm()) : setAsk(true))}>{ask ? '한 번 더 누르기' : children}</button>;
+    }
+
+    // ============================================================================
+    // 운영위원용 메뉴 (대회 만들기 + 자동 토너먼트 대진표 + 전광판 연동)
+    // ============================================================================
+    function buildBracket(players) {
+      const clean = players.map((p) => p.trim()).filter(Boolean);
+      const size = Math.pow(2, Math.ceil(Math.log2(Math.max(2, clean.length))));
+      const padded = [...clean];
+      while (padded.length < size) padded.push('부전승');
+      const rounds = [];
+      const firstRound = [];
+      for (let i = 0; i < size; i += 2) {
+        const aka = padded[i];
+        const shiro = padded[i + 1];
+        const autoWinner = shiro === '부전승' ? aka : aka === '부전승' ? shiro : '';
+        firstRound.push({
+          id: `r0-m${i / 2}`,
+          aka,
+          shiro,
+          winner: autoWinner,
+          akaPts: [],
+          shiroPts: [],
+          events: []
+        });
+      }
+      rounds.push(firstRound);
+      let count = firstRound.length;
+      let rIdx = 1;
+      while (count > 1) {
+        count /= 2;
+        const round = [];
+        for (let i = 0; i < count; i += 1) {
+          const prevA = rounds[rIdx - 1][i * 2];
+          const prevB = rounds[rIdx - 1][i * 2 + 1];
+          round.push({
+            id: `r${rIdx}-m${i}`,
+            aka: prevA.winner || '대기',
+            shiro: prevB.winner || '대기',
+            winner: '',
+            akaPts: [],
+            shiroPts: [],
+            events: []
+          });
+        }
+        rounds.push(round);
+        rIdx += 1;
+      }
+      return rounds;
+    }
+
+    function AdminPanel({ data, setData, notify }) {
+      const [title, setTitle] = useState('');
+      const [division, setDivision] = useState('개인전');
+      const [playersText, setPlayersText] = useState('이도현\n박진우\n정성훈\n오상민');
+      const [activeTourId, setActiveTourId] = useState('');
+      const [scoring, setScoring] = useState(null);
+
+      const tournaments = data.tournaments || [];
+      const activeTour = tournaments.find((t) => t.id === activeTourId) || tournaments[0] || null;
+
+      const createTournament = (e) => {
+        e.preventDefault();
+        const names = playersText.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+        if (!title.trim() || names.length < 2) {
+          notify(division === '단체전' ? '대회 이름과 최소 2팀 이상을 입력해 주세요.' : '대회 이름과 최소 2명 이상의 선수를 입력해 주세요.');
+          return;
+        }
+        const tour = {
+          id: `tour-${Date.now()}`,
+          title: title.trim(),
+          division,
+          date: todayStr(),
+          rounds: buildBracket(names)
+        };
+        setData((prev) => ({ ...prev, tournaments: [tour, ...(prev.tournaments || [])] }));
+        setActiveTourId(tour.id);
+        setTitle('');
+        notify(`'${tour.title}' (${division}) 대진표가 생성되었습니다.`);
+      };
+
+      const saveMatchResult = (result) => {
+        if (!scoring || !activeTour) return;
+        const { rIdx, mIdx } = scoring;
+        setData((prev) => ({
+          ...prev,
+          tournaments: (prev.tournaments || []).map((t) => {
+            if (t.id !== activeTour.id) return t;
+            const rounds = t.rounds.map((r) => r.map((m) => ({ ...m })));
+            rounds[rIdx][mIdx] = { ...rounds[rIdx][mIdx], ...result };
+            if (rounds[rIdx + 1]) {
+              const nextMatch = rounds[rIdx + 1][Math.floor(mIdx / 2)];
+              if (mIdx % 2 === 0) nextMatch.aka = result.winner;
+              else nextMatch.shiro = result.winner;
+            }
+            return { ...t, rounds };
+          })
+        }));
+        setScoring(null);
+        notify(`승자 '${result.winner}'가 다음 라운드로 진출했습니다.`);
+      };
+
+      const deleteTour = (id) => {
+        setData((prev) => ({
+          ...prev,
+          tournaments: (prev.tournaments || []).filter((t) => t.id !== id)
+        }));
+        notify('대회가 삭제되었습니다.');
+      };
+
+      return (
+        <div className="space-y-6">
+          {scoring && activeTour && (
+            <KendoScoreboard
+              match={activeTour.rounds[scoring.rIdx][scoring.mIdx]}
+              tournamentTitle={activeTour.title}
+              defaultMode={activeTour.division === '단체전' ? 'TEAM' : 'INDIVIDUAL'}
+              onClose={() => setScoring(null)}
+              onSaveResult={saveMatchResult}
+            />
+          )}
+
+          <div className="border-b border-[#0C1433]/10 pb-4">
+            <h1 className="font-serif-kr text-2xl font-bold text-[#0C1433]/60">운영위원용 · 대회·대진표·전광판</h1>
+            <p className="text-xs text-[#0C1433]/50 mt-1">
+              대회를 생성하면 토너먼트 대진표가 자동으로 만들어지며, 각 경기를 눌러 실시간 검도 전광판(개인전·단체전)을 실행할 수 있습니다.
+            </p>
+          </div>
+
+          <form
+            onSubmit={createTournament}
+            className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-3"
+          >
+            <h2 className="font-serif-kr text-lg font-bold">새 대회 만들기</h2>
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F5EBD7]">
+              {['개인전', '단체전'].map((div) => (
+                <button
+                  key={div}
+                  type="button"
+                  onClick={() => {
+                    setDivision(div);
+                    setPlayersText(div === '단체전' ? '청운검도관\n한밭검도관\n포천검도관\n서울검도관' : '이도현\n박진우\n정성훈\n오상민');
+                  }}
+                  className={`py-2 rounded-lg text-xs font-bold transition ${
+                    division === div ? 'bg-[#172A5A] text-white' : 'text-[#0C1433]/70'
+                  }`}
+                >
+                  {div}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              className={FIELD}
+              placeholder={division === '단체전' ? '대회 이름 (예: 제1회 전국 단체전 대회)' : '대회 이름 (예: 제1회 청운검도관 자체 토너먼트)'}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <textarea
+              rows={3}
+              className={FIELD}
+              placeholder={division === '단체전' ? '참가 팀 이름 (줄바꿈 또는 쉼표로 구분)' : '참가 선수 이름 (줄바꿈 또는 쉼표로 구분)'}
+              value={playersText}
+              onChange={(e) => setPlayersText(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-[#172A5A] hover:bg-[#0C1433] text-white text-xs font-bold"
+            >
+              대회 실행 및 대진표 생성
+            </button>
+          </form>
+
+          {tournaments.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {tournaments.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTourId(t.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold ${
+                    activeTour?.id === t.id
+                      ? 'bg-[#172A5A] text-[#E8AC3A]'
+                      : 'bg-white border border-[#0C1433]/10'
+                  }`}
+                >
+                  [{t.division || '개인전'}] {t.title} ({t.date})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activeTour && (
+            <div className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-4 overflow-x-auto">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-serif-kr text-lg font-bold">{activeTour.title} 대진표</h2>
+                <ConfirmButton
+                  onConfirm={() => deleteTour(activeTour.id)}
+                  className="text-xs text-[#D9362B] underline"
+                >
+                  대회 삭제
+                </ConfirmButton>
+              </div>
+              <div className="flex gap-6 min-w-max pb-2">
+                {activeTour.rounds.map((round, rIdx) => {
+                  const roundName =
+                    rIdx === activeTour.rounds.length - 1
+                      ? '결승'
+                      : rIdx === activeTour.rounds.length - 2
+                      ? '준결승'
+                      : `${round.length * 2}강`;
+                  return (
+                    <div key={rIdx} className="w-60 space-y-3">
+                      <div className="text-center text-xs font-bold py-1.5 rounded-lg bg-[#F5EBD7] text-[#172A5A]">
+                        {roundName}
+                      </div>
+                      <div className="flex flex-col justify-around gap-4">
+                        {round.map((m, mIdx) => {
+                          const canPlay =
+                            m.aka && m.shiro && m.aka !== '대기' && m.shiro !== '대기' && m.aka !== '부전승' && m.shiro !== '부전승';
+                          return (
+                            <div
+                              key={m.id}
+                              className="p-3 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/15 space-y-2 text-xs"
+                            >
+                              <div className={`flex justify-between ${m.winner === m.aka ? 'font-black text-[#D9362B]' : ''}`}>
+                                <span>赤 {m.aka}</span>
+                                <span>{m.akaPts?.length || 0}</span>
+                              </div>
+                              <div className={`flex justify-between ${m.winner === m.shiro ? 'font-black text-[#172A5A]' : ''}`}>
+                                <span>白 {m.shiro}</span>
+                                <span>{m.shiroPts?.length || 0}</span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={!canPlay}
+                                onClick={() => setScoring({ rIdx, mIdx })}
+                                className="w-full py-1.5 rounded-lg bg-[#B56E40] hover:bg-[#8C4E27] disabled:opacity-40 text-white font-bold text-[11px]"
+                              >
+                                {m.winner ? '스코어보드 다시 보기' : '스코어보드 실행'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      );
     }
 
     function Training({ data, setData }) {
@@ -645,7 +1279,6 @@ const { useState, useEffect, useMemo, useRef } = React;
       );
     }
 
-    // 같은 입력이면 두 사람 화면에서 같은 결과
     function judge(a, b) {
       let x = 0, y = 0; const log = [];
       const n = Math.min(a.moves.length, b.moves.length);
@@ -1344,7 +1977,6 @@ const { useState, useEffect, useMemo, useRef } = React;
         setQuoteIndex((prev) => (prev + 1) % KENDO_QUOTES.length);
       };
 
-      // 6가지 핵심 탭 (숫자 없음)
       const [activeTab, setActiveTab] = useState('dashboard');
 
       // 프로필 수정 모달
@@ -1356,7 +1988,7 @@ const { useState, useEffect, useMemo, useRef } = React;
         [editProfileForm?.birthDate]
       );
 
-      // 전적 폼
+      // 전적 폼 (단체전 팀원 기록 포함)
       const [showRecordModal, setShowRecordModal] = useState(false);
       const [opponentInputMode, setOpponentInputMode] = useState('ROSTER');
       const [recordForm, setRecordForm] = useState({
@@ -1370,7 +2002,8 @@ const { useState, useEffect, useMemo, useRef } = React;
         oppPoints: [],
         tactics: [],
         rivalNote: '',
-        memo: ''
+        memo: '',
+        teamMembers: createEmptyTeamMembers()
       });
 
       // 도장 회고록 상태
@@ -1584,6 +2217,29 @@ const { useState, useEffect, useMemo, useRef } = React;
         }));
       };
 
+      const updateTeamMember = (idx, patch) => {
+        setRecordForm((prev) => {
+          const list = (prev.teamMembers || createEmptyTeamMembers()).map((m, i) =>
+            i === idx ? { ...m, ...patch } : m
+          );
+          return { ...prev, teamMembers: list };
+        });
+      };
+
+      const toggleTeamMemberTech = (idx, field, tech) => {
+        setRecordForm((prev) => {
+          const list = (prev.teamMembers || createEmptyTeamMembers()).map((m, i) => {
+            if (i !== idx) return m;
+            const cur = m[field] || [];
+            return {
+              ...m,
+              [field]: cur.includes(tech) ? cur.filter((x) => x !== tech) : [...cur, tech]
+            };
+          });
+          return { ...prev, teamMembers: list };
+        });
+      };
+
       const foundDojo = useMemo(() => {
         if (!currentUser) return null;
         return (
@@ -1645,13 +2301,28 @@ const { useState, useEffect, useMemo, useRef } = React;
         return Object.values(map).sort((a, b) => b.total - a.total);
       }, [allRecords]);
 
+      const resetRecordForm = () => ({
+        nature: '공식 대회',
+        title: '',
+        date: todayStr(),
+        division: '개인전',
+        opponentName: '',
+        result: 'WIN',
+        myPoints: [],
+        oppPoints: [],
+        tactics: [],
+        rivalNote: '',
+        memo: '',
+        teamMembers: createEmptyTeamMembers()
+      });
+
       const handleSaveRecord = (e) => {
         e.preventDefault();
         if (!recordForm.title.trim()) return;
-        const oppName = recordForm.opponentName.trim() || '상대 미입력';
+        const oppName = recordForm.opponentName.trim() || (recordForm.division === '단체전' ? '상대 팀' : '상대 미입력');
         const item = {
-          id: `rec-${Date.now()}`,
           ...recordForm,
+          id: recordForm.id || `rec-${Date.now()}`,
           title: recordForm.title.trim(),
           opponentName: oppName
         };
@@ -1668,7 +2339,7 @@ const { useState, useEffect, useMemo, useRef } = React;
             rivalNotes: nextNotes
           };
         });
-        setRecordForm(({ id, ...p }) => ({ ...p, title: '', opponentName: '', myPoints: [], oppPoints: [], tactics: [], rivalNote: '', memo: '' }));
+        setRecordForm(resetRecordForm());
         setShowRecordModal(false);
         notify('전적이 기록되었습니다.');
       };
@@ -1729,131 +2400,6 @@ const { useState, useEffect, useMemo, useRef } = React;
           reflections: (prev.reflections || []).filter((r) => r.id !== id)
         }));
         notify('회고록이 삭제되었습니다.');
-      };
-
-      // 나의 도장 (클럽) 핸들러
-      const handleCreateDojo = (e) => {
-        e.preventDefault();
-        if (!createDojoForm.name.trim() || !currentUser) return;
-        const newDojo = {
-          id: `dojo-${Date.now()}`,
-          name: createDojoForm.name.trim(),
-          region: createDojoForm.region.trim() || '지역 미입력',
-          intro: createDojoForm.intro.trim() || '함께 수련하는 검도장입니다.',
-          inviteCode: generateInviteCode(),
-          members: [
-            {
-              id: currentUser.id,
-              name: currentUser.name,
-              rank: currentUser.rank,
-              monthAttendance: 1
-            }
-          ],
-          notices: [],
-          feed: []
-        };
-        setDojos((prev) => [newDojo, ...prev]);
-        setUsers((prev) =>
-          prev.map((u) =>
-            u.id === currentUser.id
-              ? { ...u, dojoId: newDojo.id, team: newDojo.name }
-              : u
-          )
-        );
-        setCreateDojoForm({ name: '', region: '', intro: '' });
-        notify(`'${newDojo.name}' 도장이 개설되었습니다. 초대코드: ${newDojo.inviteCode}`);
-      };
-
-      const handleJoinDojo = (targetDojo) => {
-        if (!targetDojo || !currentUser) return;
-        setDojos((prev) =>
-          prev.map((d) => {
-            if (d.id !== targetDojo.id) return d;
-            const exists = (d.members || []).some(
-              (m) => m.id === currentUser.id || m.name === currentUser.name
-            );
-            if (exists) return d;
-            return {
-              ...d,
-              members: [
-                ...(d.members || []),
-                {
-                  id: currentUser.id,
-                  name: currentUser.name,
-                  rank: currentUser.rank,
-                  monthAttendance: 1
-                }
-              ]
-            };
-          })
-        );
-        setUsers((prev) =>
-          prev.map((u) =>
-            u.id === currentUser.id
-              ? { ...u, dojoId: targetDojo.id, team: targetDojo.name }
-              : u
-          )
-        );
-        setJoinCodeInput('');
-        notify(`'${targetDojo.name}' 도장에 가입되었습니다.`);
-      };
-
-      const handleJoinByCode = (e) => {
-        e.preventDefault();
-        const code = joinCodeInput.trim().toUpperCase();
-        const found = dojos.find((d) => d.inviteCode === code);
-        if (!found) {
-          notify('일치하는 6자리 초대 코드를 찾지 못했습니다.');
-          return;
-        }
-        handleJoinDojo(found);
-      };
-
-      const handleAddNotice = (e) => {
-        e.preventDefault();
-        if (!myDojo || !noticeForm.title.trim()) return;
-        const notice = {
-          id: `n-${Date.now()}`,
-          title: noticeForm.title.trim(),
-          body: noticeForm.body.trim(),
-          date: todayStr()
-        };
-        setDojos((prev) =>
-          prev.map((d) =>
-            d.id === myDojo.id
-              ? { ...d, notices: [notice, ...(d.notices || [])] }
-              : d
-          )
-        );
-        setNoticeForm({ title: '', body: '' });
-        notify('도장 공지가 등록되었습니다.');
-      };
-
-      const handleAddFeed = (e) => {
-        e.preventDefault();
-        if (!myDojo || !feedText.trim() || !currentUser) return;
-        const item = {
-          id: `f-${Date.now()}`,
-          author: currentUser.name,
-          rank: currentUser.rank,
-          text: feedText.trim(),
-          date: todayStr()
-        };
-        setDojos((prev) =>
-          prev.map((d) =>
-            d.id === myDojo.id ? { ...d, feed: [item, ...(d.feed || [])] } : d
-          )
-        );
-        setFeedText('');
-        notify('한 줄 교류가 등록되었습니다.');
-      };
-
-      const handleDeleteRecord = (id) => {
-        setPlayerData((prev) => ({
-          ...prev,
-          records: prev.records.filter((r) => r.id !== id)
-        }));
-        notify('전적이 삭제되었습니다.');
       };
 
       // 장비 등록·삭제
@@ -2005,22 +2551,6 @@ const { useState, useEffect, useMemo, useRef } = React;
         return { weekCount, weekHours, todayHours, checkedToday, totalCount: list.length };
       }, [playerData.attendance]);
 
-      const handleQuickTodayAttendance = (hours = 2) => {
-        const today = todayStr();
-        const entry = {
-          id: `att-${Date.now()}`,
-          date: today,
-          hours: Number(hours) || 2,
-          focus: '도장 수련',
-          memo: `오늘 ${hours}시간 수련 출석`
-        };
-        setPlayerData((prev) => ({
-          ...prev,
-          attendance: [entry, ...(prev.attendance || [])]
-        }));
-        notify(`오늘 ${hours}시간 출석이 기록되었습니다.`);
-      };
-
       const handleAddAttendance = (e) => {
         e.preventDefault();
         const hoursNum = Math.max(0.5, Number(attForm.hours) || 0);
@@ -2045,6 +2575,14 @@ const { useState, useEffect, useMemo, useRef } = React;
           attendance: (prev.attendance || []).filter((a) => a.id !== id)
         }));
         notify('출석 기록이 삭제되었습니다.');
+      };
+
+      const handleDeleteRecord = (id) => {
+        setPlayerData((prev) => ({
+          ...prev,
+          records: prev.records.filter((r) => r.id !== id)
+        }));
+        notify('전적이 삭제되었습니다.');
       };
 
       // 백업/복원
@@ -2110,7 +2648,6 @@ const { useState, useEffect, useMemo, useRef } = React;
       if (!currentUser) {
         return (
           <div className="min-h-screen grid md:grid-cols-2 bg-[#FBF8F2]">
-            {/* 좌측: 짙은 남색 도장 브랜딩 */}
             <div className="relative bg-[#0C1433] text-[#FBF8F2] p-10 md:p-16 flex flex-col justify-between overflow-hidden">
               <div
                 className="absolute inset-0 opacity-20"
@@ -2149,7 +2686,6 @@ const { useState, useEffect, useMemo, useRef } = React;
               </div>
             </div>
 
-            {/* 우측: 마룻바닥 톤 입장/가입 폼 */}
             <div className="bg-[#FBF8F2] p-8 md:p-16 flex items-center justify-center">
               <div className="w-full max-w-md space-y-6">
                 <div className="flex items-center justify-between border-b border-[#0C1433]/15 pb-4">
@@ -2166,29 +2702,15 @@ const { useState, useEffect, useMemo, useRef } = React;
                   <div className="flex gap-1 bg-[#F5EBD7] p-1 rounded-xl">
                     <button
                       type="button"
-                      onClick={() => {
-                        setAuthMode('LOGIN');
-                        setAuthError('');
-                      }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                        authMode === 'LOGIN'
-                          ? 'bg-[#172A5A] text-white'
-                          : 'text-[#0C1433]/70'
-                      }`}
+                      onClick={() => { setAuthMode('LOGIN'); setAuthError(''); }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${authMode === 'LOGIN' ? 'bg-[#172A5A] text-white' : 'text-[#0C1433]/70'}`}
                     >
                       입장
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setAuthMode('REGISTER');
-                        setAuthError('');
-                      }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                        authMode === 'REGISTER'
-                          ? 'bg-[#172A5A] text-white'
-                          : 'text-[#0C1433]/70'
-                      }`}
+                      onClick={() => { setAuthMode('REGISTER'); setAuthError(''); }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${authMode === 'REGISTER' ? 'bg-[#172A5A] text-white' : 'text-[#0C1433]/70'}`}
                     >
                       가입
                     </button>
@@ -2205,50 +2727,22 @@ const { useState, useEffect, useMemo, useRef } = React;
                 {authMode === 'LOGIN' ? (
                   <form onSubmit={handleLogin} className="space-y-4">
                     <div>
-                      <label className="block text-xs font-bold text-[#0C1433]/80 mb-1.5">
-                        이메일 또는 아이디
-                      </label>
-                      <input
-                        type="text"
-                        value={loginId}
-                        onChange={(e) => setLoginId(e.target.value)}
-                        placeholder="guest@kumrok.kr"
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-[#0C1433]/15 text-sm focus:outline-none focus:border-[#172A5A]"
-                      />
+                      <label className="block text-xs font-bold text-[#0C1433]/80 mb-1.5">이메일 또는 아이디</label>
+                      <input type="text" value={loginId} onChange={(e) => setLoginId(e.target.value)} placeholder="guest@kumrok.kr" className="w-full px-4 py-3 rounded-xl bg-white border border-[#0C1433]/15 text-sm focus:outline-none focus:border-[#172A5A]" />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-[#0C1433]/80 mb-1.5">
-                        비밀번호
-                      </label>
-                      <input
-                        type="password"
-                        value={loginPw}
-                        onChange={(e) => setLoginPw(e.target.value)}
-                        placeholder="1234"
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-[#0C1433]/15 text-sm focus:outline-none focus:border-[#172A5A]"
-                      />
+                      <label className="block text-xs font-bold text-[#0C1433]/80 mb-1.5">비밀번호</label>
+                      <input type="password" value={loginPw} onChange={(e) => setLoginPw(e.target.value)} placeholder="1234" className="w-full px-4 py-3 rounded-xl bg-white border border-[#0C1433]/15 text-sm focus:outline-none focus:border-[#172A5A]" />
                     </div>
-                    <button
-                      type="submit"
-                      className="w-full py-3.5 rounded-xl bg-[#172A5A] hover:bg-[#0C1433] text-white font-bold text-sm transition shadow-sm"
-                    >
+                    <button type="submit" className="w-full py-3.5 rounded-xl bg-[#172A5A] hover:bg-[#0C1433] text-white font-bold text-sm transition shadow-sm">
                       입장하기
                     </button>
-
                     <div className="p-4 rounded-2xl bg-[#F5EBD7]/80 border border-[#0C1433]/10 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#172A5A]">
-                          예제 게스트 계정
-                        </span>
-                        <span className="text-[11px] text-[#0C1433]/65">
-                          ID: guest@kumrok.kr / PW: 1234
-                        </span>
+                        <span className="text-xs font-bold text-[#172A5A]">예제 게스트 계정</span>
+                        <span className="text-[11px] text-[#0C1433]/65">ID: guest@kumrok.kr / PW: 1234</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleQuickGuestStart}
-                        className="w-full py-2.5 rounded-xl bg-white hover:bg-[#FBF8F2] border border-[#172A5A]/25 text-[#172A5A] font-bold text-xs transition"
-                      >
+                      <button type="button" onClick={handleQuickGuestStart} className="w-full py-2.5 rounded-xl bg-white hover:bg-[#FBF8F2] border border-[#172A5A]/25 text-[#172A5A] font-bold text-xs transition">
                         게스트로 바로 들어가기 (이도현 3단 예제)
                       </button>
                     </div>
@@ -2257,114 +2751,46 @@ const { useState, useEffect, useMemo, useRef } = React;
                   <form onSubmit={handleRegister} className="space-y-3.5">
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                          이메일(아이디) *
-                        </label>
-                        <input
-                          type="text"
-                          value={regForm.id}
-                          onChange={(e) => setRegForm({ ...regForm, id: e.target.value })}
-                          placeholder="minjun@dojo.kr"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                        />
+                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">이메일(아이디) *</label>
+                        <input type="text" value={regForm.id} onChange={(e) => setRegForm({ ...regForm, id: e.target.value })} placeholder="minjun@dojo.kr" className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm" />
                       </div>
                       <div>
-                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                          비밀번호 *
-                        </label>
-                        <input
-                          type="password"
-                          value={regForm.password}
-                          onChange={(e) =>
-                            setRegForm({ ...regForm, password: e.target.value })
-                          }
-                          placeholder="4자리 이상"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                        />
+                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">비밀번호 *</label>
+                        <input type="password" value={regForm.password} onChange={(e) => setRegForm({ ...regForm, password: e.target.value })} placeholder="4자리 이상" className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm" />
                       </div>
                     </div>
-
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                          이름 (또는 별명) *
-                        </label>
-                        <input
-                          type="text"
-                          value={regForm.name}
-                          onChange={(e) => setRegForm({ ...regForm, name: e.target.value })}
-                          placeholder="예: 김민준"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                        />
+                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">이름 (또는 별명) *</label>
+                        <input type="text" value={regForm.name} onChange={(e) => setRegForm({ ...regForm, name: e.target.value })} placeholder="예: 김민준" className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm" />
                       </div>
                       <div>
-                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                          현재 단급
-                        </label>
-                        <select
-                          value={regForm.rank}
-                          onChange={(e) => setRegForm({ ...regForm, rank: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                        >
-                          {RANKS.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
+                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">현재 단급</label>
+                        <select value={regForm.rank} onChange={(e) => setRegForm({ ...regForm, rank: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm">
+                          {RANKS.map((r) => <option key={r} value={r}>{r}</option>)}
                         </select>
                       </div>
                     </div>
-
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                          생년월일
-                        </label>
-                        <input
-                          type="date"
-                          value={regForm.birthDate}
-                          onChange={(e) =>
-                            setRegForm({ ...regForm, birthDate: e.target.value })
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                        />
+                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">생년월일</label>
+                        <input type="date" value={regForm.birthDate} onChange={(e) => setRegForm({ ...regForm, birthDate: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm" />
                       </div>
                       <div>
-                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                          나이 (자동 계산)
-                        </label>
+                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">나이 (자동 계산)</label>
                         <div className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5EBD7] border border-[#0C1433]/15 text-xs font-bold text-[#172A5A] flex items-center h-[42px]">
-                          {regAgeInfo.internationalAge !== null
-                            ? `만 ${regAgeInfo.internationalAge}세 (한국 ${regAgeInfo.koreanAge}세)`
-                            : '생년월일을 골라주세요'}
+                          {regAgeInfo.internationalAge !== null ? `만 ${regAgeInfo.internationalAge}세 (한국 ${regAgeInfo.koreanAge}세)` : '생년월일을 골라주세요'}
                         </div>
                       </div>
                     </div>
-
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                          소속 도장
-                        </label>
-                        <input
-                          type="text"
-                          value={regForm.team}
-                          onChange={(e) => setRegForm({ ...regForm, team: e.target.value })}
-                          placeholder="청운검도관"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                        />
+                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">소속 도장</label>
+                        <input type="text" value={regForm.team} onChange={(e) => setRegForm({ ...regForm, team: e.target.value })} placeholder="청운검도관" className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm" />
                       </div>
                       <div>
-                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                          주 자세
-                        </label>
-                        <select
-                          value={regForm.stance}
-                          onChange={(e) =>
-                            setRegForm({ ...regForm, stance: e.target.value })
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                        >
+                        <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">주 자세</label>
+                        <select value={regForm.stance} onChange={(e) => setRegForm({ ...regForm, stance: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#0C1433]/15 text-sm">
                           <option value="중단">중단</option>
                           <option value="상단">상단</option>
                           <option value="이도류">이도류</option>
@@ -2372,11 +2798,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                         </select>
                       </div>
                     </div>
-
-                    <button
-                      type="submit"
-                      className="w-full py-3.5 rounded-xl bg-[#172A5A] hover:bg-[#0C1433] text-white font-bold text-sm transition"
-                    >
+                    <button type="submit" className="w-full py-3.5 rounded-xl bg-[#172A5A] hover:bg-[#0C1433] text-white font-bold text-sm transition">
                       도장 수련생 등록하기
                     </button>
                   </form>
@@ -2388,7 +2810,7 @@ const { useState, useEffect, useMemo, useRef } = React;
       }
 
       // ========================================================================
-      // 로그인 후 내부 화면 (좌측 남색 사이드바 + 모바일 하단 탭 바)
+      // 로그인 후 내부 화면
       // ========================================================================
       const tabs = [
         { id: 'dashboard', label: '종합 기록실', icon: Trophy },
@@ -2396,6 +2818,7 @@ const { useState, useEffect, useMemo, useRef } = React;
         { id: 'reflections', label: '도장 회고록', icon: BookOpen },
         { id: 'training', label: '내 수련', icon: Target },
         { id: 'settings', label: '설정', icon: UserCog },
+        { id: 'admin', label: '운영위원용', icon: ClipboardList, muted: true },
         { id: 'play', label: '놀거리', icon: Award },
         { id: 'dojo', label: '나의 도장', icon: Users },
         { id: 'gears', label: '장비 관리', icon: Shield },
@@ -2429,7 +2852,7 @@ const { useState, useEffect, useMemo, useRef } = React;
           />
 
           {/* 데스크톱 좌측 사이드바 */}
-          <aside className="hidden md:flex md:w-64 md:shrink-0 bg-[#172A5A] text-[#FBF8F2] flex-col justify-between p-6 sticky top-0 h-screen">
+          <aside className="hidden md:flex md:w-64 md:shrink-0 bg-[#172A5A] text-[#FBF8F2] flex-col justify-between p-6 sticky top-0 h-screen overflow-y-auto">
             <div className="space-y-8">
               <div className="border-b border-white/10 pb-5">
                 <div className="font-serif-kr text-3xl font-black text-white tracking-tight">
@@ -2452,6 +2875,8 @@ const { useState, useEffect, useMemo, useRef } = React;
                       className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition ${
                         active
                           ? 'bg-[#E8AC3A] text-[#0C1433]'
+                          : t.muted
+                          ? 'text-[#FBF8F2]/40 hover:bg-white/10'
                           : 'text-[#FBF8F2]/80 hover:bg-white/10'
                       }`}
                     >
@@ -2463,7 +2888,7 @@ const { useState, useEffect, useMemo, useRef } = React;
               </nav>
             </div>
 
-            <div className="space-y-2 border-t border-white/10 pt-4">
+            <div className="space-y-2 border-t border-white/10 pt-4 mt-4">
               <button
                 type="button"
                 onClick={openProfileModal}
@@ -2473,28 +2898,16 @@ const { useState, useEffect, useMemo, useRef } = React;
                 <span>설정</span>
               </button>
               <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleExportBackup}
-                  className="flex-1 flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs bg-white/10 hover:bg-white/15"
-                >
+                <button type="button" onClick={handleExportBackup} className="flex-1 flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs bg-white/10 hover:bg-white/15">
                   <Download className="w-3.5 h-3.5" />
                   <span>백업</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => restoreFileInputRef.current?.click()}
-                  className="flex-1 flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs bg-white/10 hover:bg-white/15"
-                >
+                <button type="button" onClick={() => restoreFileInputRef.current?.click()} className="flex-1 flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs bg-white/10 hover:bg-white/15">
                   <Upload className="w-3.5 h-3.5" />
                   <span>복원</span>
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-[#FBF8F2]/65 hover:text-white hover:bg-white/10"
-              >
+              <button type="button" onClick={handleLogout} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-[#FBF8F2]/65 hover:text-white hover:bg-white/10">
                 <LogOut className="w-4 h-4" />
                 <span>로그아웃</span>
               </button>
@@ -2512,7 +2925,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                   type="button"
                   onClick={() => setActiveTab(t.id)}
                   className={`flex flex-col items-center justify-center px-3 py-1.5 rounded-lg text-[10px] font-bold shrink-0 ${
-                    active ? 'bg-[#E8AC3A] text-[#0C1433]' : 'text-[#FBF8F2]/75'
+                    active ? 'bg-[#E8AC3A] text-[#0C1433]' : t.muted ? 'text-[#FBF8F2]/40' : 'text-[#FBF8F2]/75'
                   }`}
                 >
                   <Icon className="w-4 h-4 mb-0.5" />
@@ -2526,24 +2939,13 @@ const { useState, useEffect, useMemo, useRef } = React;
           <main className="flex-1 p-5 sm:p-8 lg:p-10 max-w-6xl mx-auto w-full space-y-8">
             {activeTab === 'dashboard' && (
               <div className="space-y-6">
-                {/* 1. 오늘의 검도 명언 배너 */}
                 <div className="p-5 sm:p-6 rounded-2xl bg-[#172A5A] text-[#FBF8F2] border border-[#E8AC3A]/70 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
-                    <span className="text-[11px] font-bold tracking-[0.2em] text-[#E8AC3A]">
-                      오늘의 검도 명언
-                    </span>
-                    <p className="font-serif-kr text-lg sm:text-xl font-bold text-white">
-                      {currentQuote.idiom}
-                    </p>
-                    <p className="font-serif-kr text-xs sm:text-sm text-[#FBF8F2]/80">
-                      {currentQuote.meaning}
-                    </p>
+                    <span className="text-[11px] font-bold tracking-[0.2em] text-[#E8AC3A]">오늘의 검도 명언</span>
+                    <p className="font-serif-kr text-lg sm:text-xl font-bold text-white">{currentQuote.idiom}</p>
+                    <p className="font-serif-kr text-xs sm:text-sm text-[#FBF8F2]/80">{currentQuote.meaning}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleNextQuote}
-                    className="px-3.5 py-2 rounded-xl border border-[#E8AC3A]/50 text-[#E8AC3A] hover:bg-[#E8AC3A]/15 text-xs font-bold flex items-center gap-1.5 shrink-0 self-start sm:self-center transition"
-                  >
+                  <button type="button" onClick={handleNextQuote} className="px-3.5 py-2 rounded-xl border border-[#E8AC3A]/50 text-[#E8AC3A] hover:bg-[#E8AC3A]/15 text-xs font-bold flex items-center gap-1.5 shrink-0 self-start sm:self-center transition">
                     <RefreshCw className="w-3.5 h-3.5" />
                     <span>다른 명언 보기</span>
                   </button>
@@ -2555,9 +2957,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                       <Cake className="w-6 h-6 text-[#E8AC3A]" />
                     </div>
                     <div>
-                      <p className="text-[11px] font-bold tracking-widest text-[#E8AC3A] uppercase">
-                        BIRTHDAY WISHES
-                      </p>
+                      <p className="text-[11px] font-bold tracking-widest text-[#E8AC3A] uppercase">BIRTHDAY WISHES</p>
                       <p className="font-serif-kr text-base sm:text-lg font-bold text-white mt-0.5">
                         🎉 {currentUser.name} 검우님, 생일을 진심으로 축하합니다! 오늘도 즐겁고 힘찬 수련 되세요.
                       </p>
@@ -2568,37 +2968,15 @@ const { useState, useEffect, useMemo, useRef } = React;
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#0C1433]/10 pb-5">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h1 className="font-serif-kr text-2xl sm:text-3xl font-bold text-[#0C1433]">
-                        {currentUser.name}의 검록
-                      </h1>
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#172A5A] text-[#E8AC3A] text-xs font-bold">
-                        {myDojo?.name || currentUser.team}
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#F5EBD7] text-[#0C1433] text-xs font-bold">
-                        {currentUser.rank}
-                      </span>
+                      <h1 className="font-serif-kr text-2xl sm:text-3xl font-bold text-[#0C1433]">{currentUser.name}의 검록</h1>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#172A5A] text-[#E8AC3A] text-xs font-bold">{myDojo?.name || currentUser.team}</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#F5EBD7] text-[#0C1433] text-xs font-bold">{currentUser.rank}</span>
                     </div>
-                    <p className="text-xs text-[#0C1433]/65 mt-1">
-                      주 자세 {currentUser.stance} · 특기 {currentUser.specialty || '머리 치기'}
-                    </p>
+                    <p className="text-xs text-[#0C1433]/65 mt-1">주 자세 {currentUser.stance} · 특기 {currentUser.specialty || '머리 치기'}</p>
                   </div>
                   <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={openProfileModal}
-                      className="md:hidden px-3 py-2 rounded-xl bg-[#F5EBD7] text-[#0C1433] text-xs font-bold"
-                    >
-                      설정
-                    </button>
-                    
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('records');
-                        setShowRecordModal(true);
-                      }}
-                      className="px-4 py-2.5 rounded-xl bg-[#172A5A] text-white text-xs font-bold flex items-center gap-1.5"
-                    >
+                    <button type="button" onClick={openProfileModal} className="md:hidden px-3 py-2 rounded-xl bg-[#F5EBD7] text-[#0C1433] text-xs font-bold">설정</button>
+                    <button type="button" onClick={() => { setActiveTab('records'); setShowRecordModal(true); }} className="px-4 py-2.5 rounded-xl bg-[#172A5A] text-white text-xs font-bold flex items-center gap-1.5">
                       <Plus className="w-4 h-4 text-[#E8AC3A]" />
                       <span>전적 기록</span>
                     </button>
@@ -2633,69 +3011,43 @@ const { useState, useEffect, useMemo, useRef } = React;
                   프로필 요약 카드 이미지 저장
                 </button>
 
-                {/* 요약 카드 */}
                 <div className="grid sm:grid-cols-2 gap-4">
                   <div className="p-6 rounded-2xl bg-[#172A5A] text-white shadow-sm">
                     <p className="text-xs text-[#E8AC3A] font-bold">총 전적</p>
-                    <p className="font-serif-kr text-3xl font-black mt-2">
-                      {stats.wins}승 {stats.losses}패 {stats.draws}무
-                    </p>
+                    <p className="font-serif-kr text-3xl font-black mt-2">{stats.wins}승 {stats.losses}패 {stats.draws}무</p>
                     <p className="text-xs text-white/65 mt-1">총 {stats.total}경기</p>
                   </div>
                   <div className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 shadow-sm">
                     <p className="text-xs text-[#0C1433]/60 font-bold">승률</p>
-                    <p className="font-serif-kr text-3xl font-black text-[#172A5A] mt-2">
-                      {stats.winRate}%
-                    </p>
+                    <p className="font-serif-kr text-3xl font-black text-[#172A5A] mt-2">{stats.winRate}%</p>
                     <p className="text-xs text-[#0C1433]/60 mt-1">누적 득점 {stats.totalPoints}본</p>
                   </div>
                 </div>
 
-                {/* 기술별 득점 & 장비 안내 */}
                 <div className="grid lg:grid-cols-2 gap-6">
                   <div className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-4">
-                    <h2 className="font-serif-kr text-lg font-bold text-[#0C1433]">
-                      득점 부위 뱃지 현황
-                    </h2>
+                    <h2 className="font-serif-kr text-lg font-bold text-[#0C1433]">득점 부위 뱃지 현황</h2>
                     <div className="flex flex-wrap gap-2">
                       {TECHNIQUES.map((t) => (
-                        <span
-                          key={t}
-                          className="px-3.5 py-2 rounded-xl bg-[#F5EBD7] text-[#0C1433] text-xs font-bold"
-                        >
+                        <span key={t} className="px-3.5 py-2 rounded-xl bg-[#F5EBD7] text-[#0C1433] text-xs font-bold">
                           {t} · {stats.techCount[t] || 0}본
                         </span>
                       ))}
                     </div>
                   </div>
-
                   <div className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-3">
                     <div className="flex items-center justify-between">
-                      <h2 className="font-serif-kr text-lg font-bold text-[#0C1433]">
-                        보유 장비 안내
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('gears')}
-                        className="text-xs font-bold text-[#172A5A] hover:underline"
-                      >
-                        전체 보기
-                      </button>
+                      <h2 className="font-serif-kr text-lg font-bold text-[#0C1433]">보유 장비 안내</h2>
+                      <button type="button" onClick={() => setActiveTab('gears')} className="text-xs font-bold text-[#172A5A] hover:underline">전체 보기</button>
                     </div>
                     <div className="divide-y divide-[#0C1433]/10">
                       {(playerData.gears || []).slice(0, 4).map((gear) => (
                         <div key={gear.id} className="py-2.5 space-y-0.5">
                           <div className="flex items-center justify-between text-xs gap-2">
-                            <span className="font-bold text-[#0C1433] truncate">
-                              {gear.name}
-                            </span>
-                            <span className="px-2 py-0.5 rounded bg-[#F5EBD7] text-[#0C1433] font-bold shrink-0">
-                              {gear.status}
-                            </span>
+                            <span className="font-bold text-[#0C1433] truncate">{gear.name}</span>
+                            <span className="px-2 py-0.5 rounded bg-[#F5EBD7] text-[#0C1433] font-bold shrink-0">{gear.status}</span>
                           </div>
-                          <p className="text-xs text-[#0C1433]/60">
-                            {getGearGuideText(gear.category)}
-                          </p>
+                          <p className="text-xs text-[#0C1433]/60">{getGearGuideText(gear.category)}</p>
                         </div>
                       ))}
                     </div>
@@ -2710,7 +3062,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                   <h1 className="font-serif-kr text-2xl font-bold">전적 기록</h1>
                   <button
                     type="button"
-                    onClick={() => setShowRecordModal(true)}
+                    onClick={() => { setRecordForm(resetRecordForm()); setShowRecordModal(true); }}
                     className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold flex items-center gap-1.5"
                   >
                     <Plus className="w-4 h-4 text-[#E8AC3A]" />
@@ -2724,7 +3076,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                       key={r.id}
                       className="p-5 rounded-2xl bg-white border border-[#0C1433]/10 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
                     >
-                      <div className="space-y-1.5">
+                      <div className="space-y-2 w-full">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span
                             className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
@@ -2737,14 +3089,14 @@ const { useState, useEffect, useMemo, useRef } = React;
                           >
                             {r.result === 'WIN' ? '승' : r.result === 'LOSS' ? '패' : '무'}
                           </span>
+                          <span className="px-2 py-0.5 rounded-md bg-[#E8AC3A]/25 text-[#172A5A] text-[11px] font-bold">
+                            {r.division || '개인전'}
+                          </span>
                           <span className="text-xs text-[#0C1433]/60">
                             {r.date} · {r.nature}
                           </span>
                           {(r.tactics || []).map((tag) => (
-                            <span
-                              key={tag}
-                              className="px-2 py-0.5 rounded-md bg-[#F5EBD7] text-[#172A5A] text-[11px] font-bold"
-                            >
+                            <span key={tag} className="px-2 py-0.5 rounded-md bg-[#F5EBD7] text-[#172A5A] text-[11px] font-bold">
                               {tag}
                             </span>
                           ))}
@@ -2753,40 +3105,68 @@ const { useState, useEffect, useMemo, useRef } = React;
                         <p className="text-xs text-[#0C1433]/75">
                           상대: <strong>{r.opponentName}</strong> · 득점: {(r.myPoints || []).join(', ') || '없음'} · 실점: {(r.oppPoints || []).join(', ') || '없음'}{r.memo ? ` · ${r.memo}` : ''}
                         </p>
+
+                        {r.division === '단체전' && Array.isArray(r.teamMembers) && (
+                          <div className="mt-2 p-3 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/10 space-y-1">
+                            <p className="text-[11px] font-bold text-[#172A5A]">단체전 선수별 기록</p>
+                            {r.teamMembers.map((tm, idx) => (
+                              <div key={idx} className="flex flex-wrap items-center justify-between gap-2 text-[11px] border-t border-[#0C1433]/5 pt-1">
+                                <span className="font-bold w-10">{tm.pos}</span>
+                                <span className="flex-1 min-w-[120px]">
+                                  {tm.myName || '-'} ({(tm.myPoints || []).join(',') || '0'}) vs {tm.oppName || '-'} ({(tm.oppPoints || []).join(',') || '0'})
+                                </span>
+                                <span className={`font-bold ${tm.result === 'WIN' ? 'text-[#172A5A]' : tm.result === 'LOSS' ? 'text-[#D9362B]' : 'text-[#0C1433]/60'}`}>
+                                  {tm.result === 'WIN' ? '승' : tm.result === 'LOSS' ? '패' : '무'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
                         {(r.rivalNote || playerData.rivalNotes?.[r.opponentName]) && (
                           <p className="text-xs text-[#172A5A] bg-[#FBF8F2] px-3 py-2 rounded-xl border border-[#E8AC3A]/40">
                             공략 노트: {r.rivalNote || playerData.rivalNotes?.[r.opponentName]}
                           </p>
                         )}
                       </div>
-                      {!r.fromDojo && <button type="button" className="text-xs underline self-end sm:self-center" onClick={() => {
-                        setRecordForm({ ...r }); setOpponentInputMode('MANUAL'); setShowRecordModal(true);
-                      }}>수정</button>}
-                      {!r.fromDojo && <ConfirmButton
-                        
-                        onConfirm={() => handleDeleteRecord(r.id)}
-                        className="p-2 rounded-lg text-[#0C1433]/40 hover:text-[#D9362B] self-end sm:self-center"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </ConfirmButton>}
+                      <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                        {!r.fromDojo && (
+                          <button
+                            type="button"
+                            className="text-xs underline"
+                            onClick={() => {
+                              setRecordForm({
+                                ...r,
+                                teamMembers: r.teamMembers || createEmptyTeamMembers()
+                              });
+                              setOpponentInputMode('MANUAL');
+                              setShowRecordModal(true);
+                            }}
+                          >
+                            수정
+                          </button>
+                        )}
+                        {!r.fromDojo && (
+                          <ConfirmButton
+                            onConfirm={() => handleDeleteRecord(r.id)}
+                            className="p-2 rounded-lg text-[#0C1433]/40 hover:text-[#D9362B]"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </ConfirmButton>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
 
-                {/* 상대별 통산 전적 & 공략 노트 */}
                 <div className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-4">
                   <div className="flex items-center gap-2">
                     <Target className="w-5 h-5 text-[#172A5A]" />
-                    <h2 className="font-serif-kr text-lg font-bold">
-                      라이벌(상대별) 통산 전적 & 공략 노트
-                    </h2>
+                    <h2 className="font-serif-kr text-lg font-bold">라이벌(상대별) 통산 전적 & 공략 노트</h2>
                   </div>
                   <div className="grid md:grid-cols-2 gap-3">
                     {rivalSummaryList.map((rv) => (
-                      <div
-                        key={rv.name}
-                        className="p-4 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/10 space-y-2"
-                      >
+                      <div key={rv.name} className="p-4 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/10 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-sm text-[#0C1433]">{rv.name}</span>
                           <span className="px-2.5 py-0.5 rounded-full bg-[#172A5A] text-[#E8AC3A] text-xs font-bold">
@@ -2807,178 +3187,73 @@ const { useState, useEffect, useMemo, useRef } = React;
               </div>
             )}
 
+            {activeTab === 'admin' && (
+              <AdminPanel data={playerData} setData={setPlayerData} notify={notify} />
+            )}
+
             {activeTab === 'reflections' && (
               <div className="space-y-6">
                 <div className="border-b border-[#0C1433]/10 pb-4">
                   <h1 className="font-serif-kr text-2xl font-bold">도장 회고록</h1>
-                  <p className="text-xs text-[#0C1433]/65 mt-1">
-                    오늘의 수련 주제와 사범님 가르침을 남기고 태그로 다시 찾아보세요.
-                  </p>
+                  <p className="text-xs text-[#0C1433]/65 mt-1">오늘의 수련 주제와 사범님 가르침을 남기고 태그로 다시 찾아보세요.</p>
                 </div>
 
-                <form
-                  onSubmit={handleAddReflection}
-                  className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-4"
-                >
+                <form onSubmit={handleAddReflection} className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-4">
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                        수련 날짜
-                      </label>
-                      <input
-                        type="date"
-                        value={reflectionForm.date}
-                        onChange={(e) =>
-                          setReflectionForm({ ...reflectionForm, date: e.target.value })
-                        }
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/15 text-sm"
-                      />
+                      <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">수련 날짜</label>
+                      <input type="date" value={reflectionForm.date} onChange={(e) => setReflectionForm({ ...reflectionForm, date: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/15 text-sm" />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                        직접 태그 추가 (쉼표로 구분)
-                      </label>
-                      <input
-                        type="text"
-                        value={reflectionForm.customTag}
-                        onChange={(e) =>
-                          setReflectionForm({ ...reflectionForm, customTag: e.target.value })
-                        }
-                        placeholder="예: #발놀림, #호구연습"
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/15 text-sm"
-                      />
+                      <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">직접 태그 추가 (쉼표로 구분)</label>
+                      <input type="text" value={reflectionForm.customTag} onChange={(e) => setReflectionForm({ ...reflectionForm, customTag: e.target.value })} placeholder="예: #발놀림, #호구연습" className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/15 text-sm" />
                     </div>
                   </div>
-
                   <div>
-                    <label className="block text-xs font-bold text-[#0C1433]/80 mb-1.5">
-                      오늘의 수련 주제 / 태그
-                    </label>
+                    <label className="block text-xs font-bold text-[#0C1433]/80 mb-1.5">오늘의 수련 주제 / 태그</label>
                     <div className="flex flex-wrap gap-1.5">
                       {REFLECTION_TAGS.map((tag) => {
                         const active = reflectionForm.selectedTags.includes(tag);
                         return (
-                          <button
-                            key={tag}
-                            type="button"
-                            onClick={() => toggleReflectionTag(tag)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                              active
-                                ? 'bg-[#172A5A] text-[#E8AC3A]'
-                                : 'bg-[#FBF8F2] text-[#0C1433]/75 border border-[#0C1433]/10'
-                            }`}
-                          >
+                          <button key={tag} type="button" onClick={() => toggleReflectionTag(tag)} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${active ? 'bg-[#172A5A] text-[#E8AC3A]' : 'bg-[#FBF8F2] text-[#0C1433]/75 border border-[#0C1433]/10'}`}>
                             {tag}
                           </button>
                         );
                       })}
                     </div>
                   </div>
-
                   <div>
-                    <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                      사범님 가르침 & 핵심 피드백
-                    </label>
-                    <input
-                      type="text"
-                      value={reflectionForm.teaching}
-                      onChange={(e) =>
-                        setReflectionForm({ ...reflectionForm, teaching: e.target.value })
-                      }
-                      placeholder="예: 타격 직후 잔심을 흐트러뜨리지 마세요."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF8F2] border border-[#E8AC3A]/60 text-sm"
-                    />
+                    <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">사범님 가르침 & 핵심 피드백</label>
+                    <input type="text" value={reflectionForm.teaching} onChange={(e) => setReflectionForm({ ...reflectionForm, teaching: e.target.value })} placeholder="예: 타격 직후 잔심을 흐트러뜨리지 마세요." className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF8F2] border border-[#E8AC3A]/60 text-sm" />
                   </div>
-
                   <div>
-                    <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">
-                      수련 회고록 본문
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={reflectionForm.body}
-                      onChange={(e) =>
-                        setReflectionForm({ ...reflectionForm, body: e.target.value })
-                      }
-                      placeholder="오늘 잘된 점, 보완할 점, 느낀 점을 자유롭게 적어보세요."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/15 text-sm"
-                    />
+                    <label className="block text-xs font-bold text-[#0C1433]/80 mb-1">수련 회고록 본문</label>
+                    <textarea rows={3} value={reflectionForm.body} onChange={(e) => setReflectionForm({ ...reflectionForm, body: e.target.value })} placeholder="오늘 잘된 점, 보완할 점, 느낀 점을 자유롭게 적어보세요." className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/15 text-sm" />
                   </div>
-
-                  <button
-                    type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-[#172A5A] hover:bg-[#0C1433] text-white text-xs font-bold"
-                  >
-                    회고록 남기기
-                  </button>
+                  <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#172A5A] hover:bg-[#0C1433] text-white text-xs font-bold">회고록 남기기</button>
                 </form>
 
-                {/* 태그 필터 */}
                 <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setReflectionFilterTag('ALL')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
-                      reflectionFilterTag === 'ALL'
-                        ? 'bg-[#172A5A] text-white'
-                        : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/10'
-                    }`}
-                  >
-                    전체
-                  </button>
+                  <button type="button" onClick={() => setReflectionFilterTag('ALL')} className={`px-3 py-1.5 rounded-xl text-xs font-bold ${reflectionFilterTag === 'ALL' ? 'bg-[#172A5A] text-white' : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/10'}`}>전체</button>
                   {allReflectionTags.map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => setReflectionFilterTag(tag)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
-                        reflectionFilterTag === tag
-                          ? 'bg-[#172A5A] text-white'
-                          : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/10'
-                      }`}
-                    >
-                      {tag}
-                    </button>
+                    <button key={tag} type="button" onClick={() => setReflectionFilterTag(tag)} className={`px-3 py-1.5 rounded-xl text-xs font-bold ${reflectionFilterTag === tag ? 'bg-[#172A5A] text-white' : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/10'}`}>{tag}</button>
                   ))}
                 </div>
 
-                {/* 한지/미색 카드 목록 */}
                 <div className="space-y-4">
                   {filteredReflections.map((ref) => (
-                    <article
-                      key={ref.id}
-                      className="p-6 rounded-2xl bg-[#FFFDF8] border border-[#E8AC3A]/45 space-y-3 shadow-sm"
-                    >
+                    <article key={ref.id} className="p-6 rounded-2xl bg-[#FFFDF8] border border-[#E8AC3A]/45 space-y-3 shadow-sm">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-bold text-[#172A5A]">{ref.date}</span>
-                          {(ref.tags || []).map((t) => (
-                            <span
-                              key={t}
-                              className="px-2.5 py-0.5 rounded-full bg-[#F5EBD7] text-[#0C1433] text-xs font-bold"
-                            >
-                              {t}
-                            </span>
-                          ))}
+                          {(ref.tags || []).map((t) => <span key={t} className="px-2.5 py-0.5 rounded-full bg-[#F5EBD7] text-[#0C1433] text-xs font-bold">{t}</span>)}
                         </div>
-                        <ConfirmButton
-                          
-                          onConfirm={() => handleDeleteReflection(ref.id)}
-                          className="p-1 text-[#0C1433]/40 hover:text-[#D9362B]"
-                        >
+                        <ConfirmButton onConfirm={() => handleDeleteReflection(ref.id)} className="p-1 text-[#0C1433]/40 hover:text-[#D9362B]">
                           <Trash2 className="w-4 h-4" />
                         </ConfirmButton>
                       </div>
-                      {ref.teaching && (
-                        <div className="px-4 py-3 rounded-xl bg-[#172A5A] text-[#FBF8F2] border-l-4 border-[#E8AC3A] text-xs sm:text-sm font-medium">
-                          사범님 가르침: {ref.teaching}
-                        </div>
-                      )}
-                      {ref.body && (
-                        <p className="text-sm text-[#0C1433]/85 leading-relaxed">
-                          {ref.body}
-                        </p>
-                      )}
+                      {ref.teaching && <div className="px-4 py-3 rounded-xl bg-[#172A5A] text-[#FBF8F2] border-l-4 border-[#E8AC3A] text-xs sm:text-sm font-medium">사범님 가르침: {ref.teaching}</div>}
+                      {ref.body && <p className="text-sm text-[#0C1433]/85 leading-relaxed">{ref.body}</p>}
                     </article>
                   ))}
                 </div>
@@ -3005,91 +3280,35 @@ const { useState, useEffect, useMemo, useRef } = React;
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#0C1433]/10 pb-4">
                   <div>
                     <h1 className="font-serif-kr text-2xl font-bold">장비 관리</h1>
-                    <p className="text-xs text-[#0C1433]/65 mt-1">
-                      장비별 일반적인 권장 교체 주기를 참고해 주세요.
-                    </p>
+                    <p className="text-xs text-[#0C1433]/65 mt-1">장비별 일반적인 권장 교체 주기를 참고해 주세요.</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openAddGearModal('SHINAI')}
-                      className="px-3.5 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold"
-                    >
-                      죽도 등록
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openAddGearModal('BOGU')}
-                      className="px-3.5 py-2 rounded-xl bg-[#F5EBD7] text-[#0C1433] text-xs font-bold"
-                    >
-                      호구 등록
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openAddGearModal('WEAR')}
-                      className="px-3.5 py-2 rounded-xl bg-[#F5EBD7] text-[#0C1433] text-xs font-bold"
-                    >
-                      도복 등록
-                    </button>
+                    <button type="button" onClick={() => openAddGearModal('SHINAI')} className="px-3.5 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold">죽도 등록</button>
+                    <button type="button" onClick={() => openAddGearModal('BOGU')} className="px-3.5 py-2 rounded-xl bg-[#F5EBD7] text-[#0C1433] text-xs font-bold">호구 등록</button>
+                    <button type="button" onClick={() => openAddGearModal('WEAR')} className="px-3.5 py-2 rounded-xl bg-[#F5EBD7] text-[#0C1433] text-xs font-bold">도복 등록</button>
                   </div>
                 </div>
-
                 <div className="flex gap-2">
-                  {[
-                    { id: 'ALL', label: '전체' },
-                    { id: 'SHINAI', label: '죽도' },
-                    { id: 'BOGU', label: '호구' },
-                    { id: 'WEAR', label: '도복·하카마' }
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setGearCategoryTab(t.id)}
-                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${
-                        gearCategoryTab === t.id
-                          ? 'bg-[#172A5A] text-white'
-                          : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/10'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
+                  {[{ id: 'ALL', label: '전체' }, { id: 'SHINAI', label: '죽도' }, { id: 'BOGU', label: '호구' }, { id: 'WEAR', label: '도복·하카마' }].map((t) => (
+                    <button key={t.id} type="button" onClick={() => setGearCategoryTab(t.id)} className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${gearCategoryTab === t.id ? 'bg-[#172A5A] text-white' : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/10'}`}>{t.label}</button>
                   ))}
                 </div>
-
                 <div className="grid md:grid-cols-2 gap-4">
                   {filteredGears.map((gear) => (
-                    <div
-                      key={gear.id}
-                      className="p-5 rounded-2xl bg-white border border-[#0C1433]/10 flex flex-col justify-between space-y-3"
-                    >
+                    <div key={gear.id} className="p-5 rounded-2xl bg-white border border-[#0C1433]/10 flex flex-col justify-between space-y-3">
                       <div className="space-y-1.5">
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="px-2.5 py-0.5 rounded bg-[#F5EBD7] text-[#0C1433] text-xs font-bold">
-                              {gear.status}
-                            </span>
-                            <span className="text-xs text-[#0C1433]/55">
-                              {gear.purchaseDate}
-                            </span>
+                            <span className="px-2.5 py-0.5 rounded bg-[#F5EBD7] text-[#0C1433] text-xs font-bold">{gear.status}</span>
+                            <span className="text-xs text-[#0C1433]/55">{gear.purchaseDate}</span>
                           </div>
-                          <ConfirmButton
-                            
-                            onConfirm={() => handleDeleteGear(gear.id)}
-                            className="p-1 text-[#0C1433]/40 hover:text-[#D9362B]"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </ConfirmButton>
+                          <ConfirmButton onConfirm={() => handleDeleteGear(gear.id)} className="p-1 text-[#0C1433]/40 hover:text-[#D9362B]"><Trash2 className="w-4 h-4" /></ConfirmButton>
                         </div>
-                        <h3 className="font-serif-kr text-base font-bold text-[#0C1433]">
-                          {gear.name}
-                        </h3>
+                        <h3 className="font-serif-kr text-base font-bold text-[#0C1433]">{gear.name}</h3>
                         <p className="text-xs text-[#0C1433]/65">
-                          {gear.category === 'SHINAI' &&
-                            `${gear.material} · ${gear.size}호 · ${gear.weight}g`}
-                          {gear.category === 'BOGU' &&
-                            `${gear.part || '세트'} · ${gear.spec || ''}`}
-                          {gear.category === 'WEAR' &&
-                            `${gear.wearType || '상의'} · ${gear.fabric || ''} · ${gear.color || ''}`}
+                          {gear.category === 'SHINAI' && `${gear.material} · ${gear.size}호 · ${gear.weight}g`}
+                          {gear.category === 'BOGU' && `${gear.part || '세트'} · ${gear.spec || ''}`}
+                          {gear.category === 'WEAR' && `${gear.wearType || '상의'} · ${gear.fabric || ''} · ${gear.color || ''}`}
                         </p>
                       </div>
                       <p className="pt-2.5 border-t border-[#0C1433]/10 text-xs text-[#0C1433]/65">
@@ -3103,108 +3322,44 @@ const { useState, useEffect, useMemo, useRef } = React;
 
             {activeTab === 'schedule' && (
               <div className="grid lg:grid-cols-12 gap-6">
-                {/* 좌측: 승단 기록 + 달력 */}
                 <div className="lg:col-span-7 space-y-6">
                   <div className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-4">
                     <div className="flex items-center justify-between">
                       <h2 className="font-serif-kr text-lg font-bold">승단 심사 기록</h2>
-                      <button
-                        type="button"
-                        onClick={() => setShowPromoModal(true)}
-                        className="px-3 py-1.5 rounded-xl bg-[#172A5A] text-white text-xs font-bold"
-                      >
-                        승단 추가
-                      </button>
+                      <button type="button" onClick={() => setShowPromoModal(true)} className="px-3 py-1.5 rounded-xl bg-[#172A5A] text-white text-xs font-bold">승단 추가</button>
                     </div>
                     <div className="space-y-2.5">
                       {(playerData.promotions || []).map((p) => (
-                        <div
-                          key={p.id}
-                          className="p-3.5 rounded-xl bg-[#FBF8F2] flex items-center justify-between gap-2"
-                        >
+                        <div key={p.id} className="p-3.5 rounded-xl bg-[#FBF8F2] flex items-center justify-between gap-2">
                           <div>
-                            <p className="text-sm font-bold text-[#0C1433]">
-                              {p.targetRank} · {p.passed ? '합격' : '불합격'}
-                            </p>
-                            <p className="text-xs text-[#0C1433]/65">
-                              {p.date} · {p.location}
-                            </p>
+                            <p className="text-sm font-bold text-[#0C1433]">{p.targetRank} · {p.passed ? '합격' : '불합격'}</p>
+                            <p className="text-xs text-[#0C1433]/65">{p.date} · {p.location}</p>
                           </div>
-                          <ConfirmButton
-                            
-                            onConfirm={() => handleDeletePromotion(p.id)}
-                            className="p-1 text-[#0C1433]/40 hover:text-[#D9362B]"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </ConfirmButton>
+                          <ConfirmButton onConfirm={() => handleDeletePromotion(p.id)} className="p-1 text-[#0C1433]/40 hover:text-[#D9362B]"><Trash2 className="w-4 h-4" /></ConfirmButton>
                         </div>
                       ))}
                     </div>
                   </div>
-
                   <div className="p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-4">
                     <div className="flex items-center justify-between">
-                      <h2 className="font-serif-kr text-lg font-bold">
-                        {monthYear}년 {monthIdx + 1}월 일정
-                      </h2>
+                      <h2 className="font-serif-kr text-lg font-bold">{monthYear}년 {monthIdx + 1}월 일정</h2>
                       <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setCalDate(new Date(monthYear, monthIdx - 1, 1))}
-                          className="p-1.5 rounded-lg bg-[#F5EBD7]"
-                        >
-                          <ChevronLeft className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCalDate(new Date(monthYear, monthIdx + 1, 1))}
-                          className="p-1.5 rounded-lg bg-[#F5EBD7]"
-                        >
-                          <ChevronRight className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowScheduleModal(true)}
-                          className="ml-1 px-3 py-1.5 rounded-xl bg-[#172A5A] text-white text-xs font-bold"
-                        >
-                          일정 추가
-                        </button>
+                        <button type="button" onClick={() => setCalDate(new Date(monthYear, monthIdx - 1, 1))} className="p-1.5 rounded-lg bg-[#F5EBD7]"><ChevronLeft className="w-4 h-4" /></button>
+                        <button type="button" onClick={() => setCalDate(new Date(monthYear, monthIdx + 1, 1))} className="p-1.5 rounded-lg bg-[#F5EBD7]"><ChevronRight className="w-4 h-4" /></button>
+                        <button type="button" onClick={() => setShowScheduleModal(true)} className="ml-1 px-3 py-1.5 rounded-xl bg-[#172A5A] text-white text-xs font-bold">일정 추가</button>
                       </div>
                     </div>
-
                     <div className="grid grid-cols-7 gap-1 text-center text-xs">
-                      {['일', '월', '화', '수', '목', '금', '토'].map((d) => (
-                        <div key={d} className="py-1 font-bold text-[#0C1433]/55">
-                          {d}
-                        </div>
-                      ))}
-                      {Array.from({ length: firstWeekday }).map((_, i) => (
-                        <div key={`e-${i}`} />
-                      ))}
+                      {['일', '월', '화', '수', '목', '금', '토'].map((d) => <div key={d} className="py-1 font-bold text-[#0C1433]/55">{d}</div>)}
+                      {Array.from({ length: firstWeekday }).map((_, i) => <div key={`e-${i}`} />)}
                       {Array.from({ length: daysInMonth }).map((_, i) => {
                         const day = i + 1;
-                        const dateStr = `${monthYear}-${String(monthIdx + 1).padStart(
-                          2,
-                          '0'
-                        )}-${String(day).padStart(2, '0')}`;
-                        const matched = (playerData.schedules || []).find(
-                          (s) => s.date === dateStr
-                        );
+                        const dateStr = `${monthYear}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                        const matched = (playerData.schedules || []).find((s) => s.date === dateStr);
                         return (
-                          <button
-                            key={dateStr}
-                            type="button"
-                            onClick={() => matched && setSelectedScheduleId(matched.id)}
-                            className={`h-12 rounded-xl border text-xs flex flex-col items-center justify-center ${
-                              matched
-                                ? 'bg-[#172A5A] text-white border-[#E8AC3A] font-bold'
-                                : 'bg-[#FBF8F2]/60 text-[#0C1433]/75 border-transparent'
-                            }`}
-                          >
+                          <button key={dateStr} type="button" onClick={() => matched && setSelectedScheduleId(matched.id)} className={`h-12 rounded-xl border text-xs flex flex-col items-center justify-center ${matched ? 'bg-[#172A5A] text-white border-[#E8AC3A] font-bold' : 'bg-[#FBF8F2]/60 text-[#0C1433]/75 border-transparent'}`}>
                             <span>{day}</span>
-                            {matched && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#E8AC3A] mt-0.5" />
-                            )}
+                            {matched && <span className="w-1.5 h-1.5 rounded-full bg-[#E8AC3A] mt-0.5" />}
                           </button>
                         );
                       })}
@@ -3227,74 +3382,29 @@ const { useState, useEffect, useMemo, useRef } = React;
                     ))}
                   </div>
                 </div>
-
-                {/* 우측: 패킹 체크리스트 */}
                 <div className="lg:col-span-5 p-6 rounded-2xl bg-white border border-[#0C1433]/10 space-y-4 h-fit">
-                  <div className="flex items-center gap-2">
-                    <PackageCheck className="w-5 h-5 text-[#172A5A]" />
-                    <h2 className="font-serif-kr text-lg font-bold">준비물 패킹</h2>
-                  </div>
-
+                  <div className="flex items-center gap-2"><PackageCheck className="w-5 h-5 text-[#172A5A]" /><h2 className="font-serif-kr text-lg font-bold">준비물 패킹</h2></div>
                   {activeSchedule ? (
                     <div className="space-y-4">
                       <div>
-                        <p className="text-xs font-bold text-[#0C1433]/60">
-                          {activeSchedule.date} · {activeSchedule.category}
-                        </p>
-                        <p className="font-bold text-base text-[#0C1433]">
-                          {activeSchedule.title}
-                        </p>
-                        <p className="text-xs text-[#0C1433]/60 flex items-center gap-1 mt-0.5">
-                          <MapPin className="w-3.5 h-3.5" />
-                          {activeSchedule.location}
-                        </p>
+                        <p className="text-xs font-bold text-[#0C1433]/60">{activeSchedule.date} · {activeSchedule.category}</p>
+                        <p className="font-bold text-base text-[#0C1433]">{activeSchedule.title}</p>
+                        <p className="text-xs text-[#0C1433]/60 flex items-center gap-1 mt-0.5"><MapPin className="w-3.5 h-3.5" />{activeSchedule.location}</p>
                       </div>
-
                       <div className="space-y-1.5">
                         {normalizeScheduleChecklist(activeSchedule).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() =>
-                              handleToggleChecklistItem(activeSchedule.id, item.id)
-                            }
-                            className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-[#FBF8F2] text-left text-xs font-medium"
-                          >
-                            {item.checked ? (
-                              <CheckSquare className="w-4 h-4 text-[#172A5A] shrink-0" />
-                            ) : (
-                              <Square className="w-4 h-4 text-[#0C1433]/40 shrink-0" />
-                            )}
-                            <span
-                              className={
-                                item.checked ? 'line-through text-[#0C1433]/50' : ''
-                              }
-                            >
-                              {item.label}
-                            </span>
+                          <button key={item.id} type="button" onClick={() => handleToggleChecklistItem(activeSchedule.id, item.id)} className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-[#FBF8F2] text-left text-xs font-medium">
+                            {item.checked ? <CheckSquare className="w-4 h-4 text-[#172A5A] shrink-0" /> : <Square className="w-4 h-4 text-[#0C1433]/40 shrink-0" />}
+                            <span className={item.checked ? 'line-through text-[#0C1433]/50' : ''}>{item.label}</span>
                           </button>
                         ))}
                       </div>
-
                       <form onSubmit={handleAddChecklistItem} className="flex gap-2">
-                        <input
-                          type="text"
-                          value={newPackingItemText}
-                          onChange={(e) => setNewPackingItemText(e.target.value)}
-                          placeholder="준비물 추가"
-                          className="flex-1 px-3 py-2 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/15 text-xs"
-                        />
-                        <button
-                          type="submit"
-                          className="px-3.5 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold"
-                        >
-                          추가
-                        </button>
+                        <input type="text" value={newPackingItemText} onChange={(e) => setNewPackingItemText(e.target.value)} placeholder="준비물 추가" className="flex-1 px-3 py-2 rounded-xl bg-[#FBF8F2] border border-[#0C1433]/15 text-xs" />
+                        <button type="submit" className="px-3.5 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold">추가</button>
                       </form>
                     </div>
-                  ) : (
-                    <p className="text-xs text-[#0C1433]/60">선택된 일정이 없습니다.</p>
-                  )}
+                  ) : <p className="text-xs text-[#0C1433]/60">선택된 일정이 없습니다.</p>}
                 </div>
               </div>
             )}
@@ -3306,110 +3416,57 @@ const { useState, useEffect, useMemo, useRef } = React;
               <div className="bg-[#FBF8F2] rounded-2xl max-w-md w-full p-6 space-y-4 border border-[#0C1433]/15">
                 <div className="flex items-center justify-between">
                   <h3 className="font-serif-kr text-lg font-bold">내 정보 수정</h3>
-                  <button
-                    type="button"
-                    onClick={() => setShowProfileModal(false)}
-                    className="p-1"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <button type="button" onClick={() => setShowProfileModal(false)} className="p-1"><X className="w-4 h-4" /></button>
                 </div>
                 <form onSubmit={handleSaveProfile} className="space-y-3">
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-bold mb-1">이름</label>
-                      <input
-                        type="text"
-                        value={editProfileForm.name}
-                        onChange={(e) =>
-                          setEditProfileForm({ ...editProfileForm, name: e.target.value })
-                        }
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                      />
+                      <input type="text" value={editProfileForm.name} onChange={(e) => setEditProfileForm({ ...editProfileForm, name: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-bold mb-1">단급</label>
-                      <select
-                        value={editProfileForm.rank}
-                        onChange={(e) =>
-                          setEditProfileForm({ ...editProfileForm, rank: e.target.value })
-                        }
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                      >
-                        {RANKS.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
+                      <select value={editProfileForm.rank} onChange={(e) => setEditProfileForm({ ...editProfileForm, rank: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm">
+                        {RANKS.map((r) => <option key={r} value={r}>{r}</option>)}
                       </select>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-bold mb-1">생년월일</label>
-                      <input
-                        type="date"
-                        value={editProfileForm.birthDate || ''}
-                        onChange={(e) =>
-                          setEditProfileForm({
-                            ...editProfileForm,
-                            birthDate: e.target.value
-                          })
-                        }
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                      />
+                      <input type="date" value={editProfileForm.birthDate || ''} onChange={(e) => setEditProfileForm({ ...editProfileForm, birthDate: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-bold mb-1">나이 (자동 계산)</label>
                       <div className="w-full px-3 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold text-[#172A5A] flex items-center h-[38px]">
-                        {editAgeInfo.internationalAge !== null
-                          ? `만 ${editAgeInfo.internationalAge}세 (한국 ${editAgeInfo.koreanAge}세)`
-                          : '미입력'}
+                        {editAgeInfo.internationalAge !== null ? `만 ${editAgeInfo.internationalAge}세 (한국 ${editAgeInfo.koreanAge}세)` : '미입력'}
                       </div>
                     </div>
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">소속 도장</label>
-                    <input
-                      type="text"
-                      value={editProfileForm.team || ''}
-                      onChange={(e) =>
-                        setEditProfileForm({ ...editProfileForm, team: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                    />
+                    <input type="text" value={editProfileForm.team || ''} onChange={(e) => setEditProfileForm({ ...editProfileForm, team: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm" />
                   </div>
                   <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowProfileModal(false)}
-                      className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold"
-                    >
-                      취소
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold"
-                    >
-                      저장
-                    </button>
+                    <button type="button" onClick={() => setShowProfileModal(false)} className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold">취소</button>
+                    <button type="submit" className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold">저장</button>
                   </div>
                 </form>
               </div>
             </div>
           )}
 
-          {/* 전적 추가 모달 */}
+          {/* 전적 추가 모달 (개인전 / 단체전 지원) */}
           {showRecordModal && (
             <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-              <div className="bg-[#FBF8F2] rounded-2xl max-w-md w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="bg-[#FBF8F2] rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <h3 className="font-serif-kr text-lg font-bold">{recordForm.id ? '전적 수정' : '새 전적 기록'}</h3>
                   <button
                     type="button"
                     onClick={() => {
                       setShowRecordModal(false);
-                      if (recordForm.id) setRecordForm(({ id, ...p }) => ({ ...p, title: '', opponentName: '', myPoints: [], oppPoints: [], tactics: [], rivalNote: '', memo: '' }));
+                      if (recordForm.id) setRecordForm(resetRecordForm());
                     }}
                     className="p-1"
                   >
@@ -3417,32 +3474,32 @@ const { useState, useEffect, useMemo, useRef } = React;
                   </button>
                 </div>
                 <form onSubmit={handleSaveRecord} className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F5EBD7]">
+                    {['개인전', '단체전'].map((div) => (
+                      <button
+                        key={div}
+                        type="button"
+                        onClick={() => setRecordForm({ ...recordForm, division: div })}
+                        className={`py-2 rounded-lg text-xs font-bold transition ${
+                          recordForm.division === div ? 'bg-[#172A5A] text-white' : 'text-[#0C1433]/70'
+                        }`}
+                      >
+                        {div}
+                      </button>
+                    ))}
+                  </div>
+
                   <input
                     type="text"
                     required
                     value={recordForm.title}
-                    onChange={(e) =>
-                      setRecordForm({ ...recordForm, title: e.target.value })
-                    }
+                    onChange={(e) => setRecordForm({ ...recordForm, title: e.target.value })}
                     placeholder="대회 또는 평가전 이름"
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
+                    className={FIELD}
                   />
                   <div className="grid grid-cols-2 gap-3">
-                    <input
-                      type="date"
-                      value={recordForm.date}
-                      onChange={(e) =>
-                        setRecordForm({ ...recordForm, date: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                    />
-                    <select
-                      value={recordForm.result}
-                      onChange={(e) =>
-                        setRecordForm({ ...recordForm, result: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                    >
+                    <input type="date" value={recordForm.date} onChange={(e) => setRecordForm({ ...recordForm, date: e.target.value })} className={FIELD} />
+                    <select value={recordForm.result} onChange={(e) => setRecordForm({ ...recordForm, result: e.target.value })} className={FIELD}>
                       <option value="WIN">승리</option>
                       <option value="LOSS">패배</option>
                       <option value="DRAW">무승부</option>
@@ -3451,89 +3508,117 @@ const { useState, useEffect, useMemo, useRef } = React;
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-[#0C1433]">상대 선택</label>
-                      <div className="flex gap-1 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => setOpponentInputMode('ROSTER')}
-                          className={`px-2 py-0.5 rounded ${
-                            opponentInputMode === 'ROSTER'
-                              ? 'bg-[#172A5A] text-white'
-                              : 'bg-[#F5EBD7]'
-                          }`}
-                        >
-                          도장 관원
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setOpponentInputMode('MANUAL')}
-                          className={`px-2 py-0.5 rounded ${
-                            opponentInputMode === 'MANUAL'
-                              ? 'bg-[#172A5A] text-white'
-                              : 'bg-[#F5EBD7]'
-                          }`}
-                        >
-                          직접 입력
-                        </button>
-                      </div>
+                      <label className="text-xs font-bold text-[#0C1433]">
+                        {recordForm.division === '단체전' ? '상대 팀명' : '상대 선택'}
+                      </label>
+                      {recordForm.division !== '단체전' && (
+                        <div className="flex gap-1 text-[11px]">
+                          <button type="button" onClick={() => setOpponentInputMode('ROSTER')} className={`px-2 py-0.5 rounded ${opponentInputMode === 'ROSTER' ? 'bg-[#172A5A] text-white' : 'bg-[#F5EBD7]'}`}>도장 관원</button>
+                          <button type="button" onClick={() => setOpponentInputMode('MANUAL')} className={`px-2 py-0.5 rounded ${opponentInputMode === 'MANUAL' ? 'bg-[#172A5A] text-white' : 'bg-[#F5EBD7]'}`}>직접 입력</button>
+                        </div>
+                      )}
                     </div>
-                    {opponentInputMode === 'ROSTER' && dojoRosterNames.length > 0 ? (
+                    {recordForm.division !== '단체전' && opponentInputMode === 'ROSTER' && dojoRosterNames.length > 0 ? (
                       <select
                         value={recordForm.opponentName}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setRecordForm({
-                            ...recordForm,
-                            opponentName: val,
-                            rivalNote: playerData.rivalNotes?.[val] || recordForm.rivalNote
-                          });
+                          setRecordForm({ ...recordForm, opponentName: val, rivalNote: playerData.rivalNotes?.[val] || recordForm.rivalNote });
                         }}
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
+                        className={FIELD}
                       >
                         <option value="">상대를 골라주세요</option>
-                        {dojoRosterNames.map((n) => (
-                          <option key={n} value={n}>
-                            {n}
-                          </option>
-                        ))}
+                        {dojoRosterNames.map((n) => <option key={n} value={n}>{n}</option>)}
                       </select>
                     ) : (
                       <input
                         type="text"
                         value={recordForm.opponentName}
-                        onChange={(e) =>
-                          setRecordForm({ ...recordForm, opponentName: e.target.value })
-                        }
-                        placeholder="상대 이름 직접 입력"
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
+                        onChange={(e) => setRecordForm({ ...recordForm, opponentName: e.target.value })}
+                        placeholder={recordForm.division === '단체전' ? '상대 팀 이름 입력' : '상대 이름 직접 입력'}
+                        className={FIELD}
                       />
                     )}
-                    {rivalHeadToHead && (
+                    {rivalHeadToHead && recordForm.division !== '단체전' && (
                       <p className="text-xs font-bold text-[#172A5A]">
-                        통산 전적: {rivalHeadToHead.total}전 {rivalHeadToHead.wins}승{' '}
-                        {rivalHeadToHead.losses}패 {rivalHeadToHead.draws}무
+                        통산 전적: {rivalHeadToHead.total}전 {rivalHeadToHead.wins}승 {rivalHeadToHead.losses}패 {rivalHeadToHead.draws}무
                       </p>
                     )}
                   </div>
 
+                  {recordForm.division === '단체전' && (
+                    <div className="space-y-2 p-3 rounded-xl bg-white border border-[#0C1433]/15">
+                      <p className="text-xs font-bold text-[#172A5A]">단체전 선수별 기록 (선봉~주장)</p>
+                      {(recordForm.teamMembers || createEmptyTeamMembers()).map((tm, idx) => (
+                        <div key={tm.pos} className="p-2.5 rounded-lg bg-[#FBF8F2] space-y-2 border border-[#0C1433]/10">
+                          <div className="grid grid-cols-12 gap-1.5 items-center">
+                            <span className="col-span-2 text-xs font-bold text-[#172A5A]">{tm.pos}</span>
+                            <input
+                              type="text"
+                              placeholder="우리 선수"
+                              value={tm.myName}
+                              onChange={(e) => updateTeamMember(idx, { myName: e.target.value })}
+                              className="col-span-4 px-2 py-1 rounded bg-white border border-[#0C1433]/15 text-xs"
+                            />
+                            <input
+                              type="text"
+                              placeholder="상대 선수"
+                              value={tm.oppName}
+                              onChange={(e) => updateTeamMember(idx, { oppName: e.target.value })}
+                              className="col-span-4 px-2 py-1 rounded bg-white border border-[#0C1433]/15 text-xs"
+                            />
+                            <select
+                              value={tm.result}
+                              onChange={(e) => updateTeamMember(idx, { result: e.target.value })}
+                              className="col-span-2 px-1 py-1 rounded bg-white border border-[#0C1433]/15 text-xs font-bold"
+                            >
+                              <option value="WIN">승</option>
+                              <option value="DRAW">무</option>
+                              <option value="LOSS">패</option>
+                            </select>
+                          </div>
+                          <div className="flex flex-wrap gap-1 items-center text-[10px]">
+                            <span className="font-bold text-[#172A5A] mr-1">득점:</span>
+                            {TECHNIQUES.map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => toggleTeamMemberTech(idx, 'myPoints', t)}
+                                className={`px-1.5 py-0.5 rounded font-bold ${
+                                  (tm.myPoints || []).includes(t) ? 'bg-[#172A5A] text-white' : 'bg-white border border-[#0C1433]/15'
+                                }`}
+                              >
+                                {t}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex flex-wrap gap-1 items-center text-[10px]">
+                            <span className="font-bold text-[#D9362B] mr-1">실점:</span>
+                            {TECHNIQUES.map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => toggleTeamMemberTech(idx, 'oppPoints', t)}
+                                className={`px-1.5 py-0.5 rounded font-bold ${
+                                  (tm.oppPoints || []).includes(t) ? 'bg-[#D9362B] text-white' : 'bg-white border border-[#0C1433]/15'
+                                }`}
+                              >
+                                {t}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#0C1433]">득점 부위</label>
+                    <label className="text-xs font-bold text-[#0C1433]">내 득점 부위</label>
                     <div className="flex flex-wrap gap-1.5">
                       {TECHNIQUES.map((t) => {
                         const active = recordForm.myPoints.includes(t);
                         return (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => toggleRecordTech('myPoints', t)}
-                            className={`px-3 py-1 rounded-lg text-xs font-bold ${
-                              active
-                                ? 'bg-[#172A5A] text-white'
-                                : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/15'
-                            }`}
-                          >
-                            {t}
-                          </button>
+                          <button key={t} type="button" onClick={() => toggleRecordTech('myPoints', t)} className={`px-3 py-1 rounded-lg text-xs font-bold ${active ? 'bg-[#172A5A] text-white' : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/15'}`}>{t}</button>
                         );
                       })}
                     </div>
@@ -3545,61 +3630,26 @@ const { useState, useEffect, useMemo, useRef } = React;
                       {TACTIC_TAGS.map((tag) => {
                         const active = recordForm.tactics.includes(tag);
                         return (
-                          <button
-                            key={tag}
-                            type="button"
-                            onClick={() => toggleRecordTactic(tag)}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                              active
-                                ? 'bg-[#E8AC3A] text-[#0C1433]'
-                                : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/15'
-                            }`}
-                          >
-                            {tag}
-                          </button>
+                          <button key={tag} type="button" onClick={() => toggleRecordTactic(tag)} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${active ? 'bg-[#E8AC3A] text-[#0C1433]' : 'bg-white text-[#0C1433]/70 border border-[#0C1433]/15'}`}>{tag}</button>
                         );
                       })}
                     </div>
                   </div>
 
-                  <input
-                    type="text"
-                    value={recordForm.rivalNote}
-                    onChange={(e) =>
-                      setRecordForm({ ...recordForm, rivalNote: e.target.value })
-                    }
-                    placeholder="상대 습관 & 공략 노트 (누적 저장)"
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                  />
-
+                  <input type="text" value={recordForm.rivalNote} onChange={(e) => setRecordForm({ ...recordForm, rivalNote: e.target.value })} placeholder="상대 습관 & 공략 노트 (누적 저장)" className={FIELD} />
                   <select value={recordForm.nature} onChange={(e) => setRecordForm({ ...recordForm, nature: e.target.value })} className={FIELD}>
                     {RECORD_NATURES.map((n) => <option key={n}>{n}</option>)}
                   </select>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-bold">실점 부위</span>
+                    <span className="text-xs font-bold">내 실점 부위</span>
                     {TECHNIQUES.map((t) => (
-                      <button key={t} type="button" onClick={() => toggleRecordTech('oppPoints', t)}
-                        className={`px-3 py-1 rounded-lg text-xs font-bold ${recordForm.oppPoints.includes(t) ? 'bg-[#D9362B] text-white' : 'bg-white border border-[#0C1433]/15'}`}>{t}</button>
+                      <button key={t} type="button" onClick={() => toggleRecordTech('oppPoints', t)} className={`px-3 py-1 rounded-lg text-xs font-bold ${recordForm.oppPoints.includes(t) ? 'bg-[#D9362B] text-white' : 'bg-white border border-[#0C1433]/15'}`}>{t}</button>
                     ))}
                   </div>
                   <input value={recordForm.memo} onChange={(e) => setRecordForm({ ...recordForm, memo: e.target.value })} placeholder="경기 메모" className={FIELD} />
                   <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                      setShowRecordModal(false);
-                      if (recordForm.id) setRecordForm(({ id, ...p }) => ({ ...p, title: '', opponentName: '', myPoints: [], oppPoints: [], tactics: [], rivalNote: '', memo: '' }));
-                    }}
-                      className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold"
-                    >
-                      취소
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold"
-                    >
-                      저장
-                    </button>
+                    <button type="button" onClick={() => { setShowRecordModal(false); if (recordForm.id) setRecordForm(resetRecordForm()); }} className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold">취소</button>
+                    <button type="submit" className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold">저장</button>
                   </div>
                 </form>
               </div>
@@ -3612,69 +3662,27 @@ const { useState, useEffect, useMemo, useRef } = React;
               <div className="bg-[#FBF8F2] rounded-2xl max-w-md w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <h3 className="font-serif-kr text-lg font-bold">장비 등록</h3>
-                  <button
-                    type="button"
-                    onClick={() => setShowGearModal(false)}
-                    className="p-1"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <button type="button" onClick={() => setShowGearModal(false)} className="p-1"><X className="w-4 h-4" /></button>
                 </div>
                 <form onSubmit={handleAddGear} className="space-y-3">
-                  <input
-                    type="text"
-                    required
-                    value={gearForm.name}
-                    onChange={(e) => setGearForm({ ...gearForm, name: e.target.value })}
-                    placeholder="장비 이름"
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                  />
+                  <input type="text" required value={gearForm.name} onChange={(e) => setGearForm({ ...gearForm, name: e.target.value })} placeholder="장비 이름" className={FIELD} />
                   <div className="grid grid-cols-2 gap-3">
-                    <input
-                      type="date"
-                      value={gearForm.purchaseDate}
-                      onChange={(e) =>
-                        setGearForm({ ...gearForm, purchaseDate: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                    />
-                    <input
-                      type="text"
-                      value={gearForm.status}
-                      onChange={(e) =>
-                        setGearForm({ ...gearForm, status: e.target.value })
-                      }
-                      placeholder="상태 (예: 시합용)"
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                    />
+                    <input type="date" value={gearForm.purchaseDate} onChange={(e) => setGearForm({ ...gearForm, purchaseDate: e.target.value })} className={FIELD} />
+                    <input type="text" value={gearForm.status} onChange={(e) => setGearForm({ ...gearForm, status: e.target.value })} placeholder="상태 (예: 시합용)" className={FIELD} />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     {[...(newGearCategory === 'SHINAI' ? [['material', '재질'], ['size', '크기(호)'], ['weight', '무게(g)']]
                       : newGearCategory === 'BOGU' ? [['part', '부위'], ['spec', '사양'], ['repairMemo', '수선 메모']]
                       : [['wearType', '종류'], ['fabric', '원단'], ['size', '크기'], ['color', '색상']]), ['price', '가격(원)']].map(([key, label]) => (
                       <label key={key} className="text-xs font-bold">{label}
-                        <input type={key === 'price' || key === 'weight' ? 'number' : 'text'} value={gearForm[key]}
-                          onChange={(e) => setGearForm({ ...gearForm, [key]: e.target.value })} className={FIELD} />
+                        <input type={key === 'price' || key === 'weight' ? 'number' : 'text'} value={gearForm[key]} onChange={(e) => setGearForm({ ...gearForm, [key]: e.target.value })} className={FIELD} />
                       </label>
                     ))}
                   </div>
-                  <p className="px-3.5 py-2.5 rounded-xl bg-[#F5EBD7] text-xs text-[#0C1433]/75">
-                    {getGearGuideText(newGearCategory)}
-                  </p>
+                  <p className="px-3.5 py-2.5 rounded-xl bg-[#F5EBD7] text-xs text-[#0C1433]/75">{getGearGuideText(newGearCategory)}</p>
                   <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowGearModal(false)}
-                      className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold"
-                    >
-                      취소
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold"
-                    >
-                      등록
-                    </button>
+                    <button type="button" onClick={() => setShowGearModal(false)} className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold">취소</button>
+                    <button type="submit" className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold">등록</button>
                   </div>
                 </form>
               </div>
@@ -3687,65 +3695,23 @@ const { useState, useEffect, useMemo, useRef } = React;
               <div className="bg-[#FBF8F2] rounded-2xl max-w-md w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <h3 className="font-serif-kr text-lg font-bold">승단 기록 추가</h3>
-                  <button
-                    type="button"
-                    onClick={() => setShowPromoModal(false)}
-                    className="p-1"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <button type="button" onClick={() => setShowPromoModal(false)} className="p-1"><X className="w-4 h-4" /></button>
                 </div>
                 <form onSubmit={handleAddPromotion} className="space-y-3">
                   <div className="grid grid-cols-2 gap-3">
-                    <select
-                      value={promoForm.targetRank}
-                      onChange={(e) =>
-                        setPromoForm({ ...promoForm, targetRank: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                    >
-                      {RANKS.filter((r) => r !== '무급').map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
+                    <select value={promoForm.targetRank} onChange={(e) => setPromoForm({ ...promoForm, targetRank: e.target.value })} className={FIELD}>
+                      {RANKS.filter((r) => r !== '무급').map((r) => <option key={r} value={r}>{r}</option>)}
                     </select>
-                    <input
-                      type="date"
-                      value={promoForm.date}
-                      onChange={(e) =>
-                        setPromoForm({ ...promoForm, date: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                    />
+                    <input type="date" value={promoForm.date} onChange={(e) => setPromoForm({ ...promoForm, date: e.target.value })} className={FIELD} />
                   </div>
-                  <input
-                    type="text"
-                    value={promoForm.location}
-                    onChange={(e) =>
-                      setPromoForm({ ...promoForm, location: e.target.value })
-                    }
-                    placeholder="심사 장소"
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                  />
+                  <input type="text" value={promoForm.location} onChange={(e) => setPromoForm({ ...promoForm, location: e.target.value })} placeholder="심사 장소" className={FIELD} />
                   <select value={promoForm.passed ? 'Y' : 'N'} onChange={(e) => setPromoForm({ ...promoForm, passed: e.target.value === 'Y' })} className={FIELD}>
                     <option value="Y">합격</option>
                     <option value="N">불합격</option>
                   </select>
                   <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowPromoModal(false)}
-                      className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold"
-                    >
-                      취소
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold"
-                    >
-                      저장
-                    </button>
+                    <button type="button" onClick={() => setShowPromoModal(false)} className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold">취소</button>
+                    <button type="submit" className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold">저장</button>
                   </div>
                 </form>
               </div>
@@ -3758,71 +3724,20 @@ const { useState, useEffect, useMemo, useRef } = React;
               <div className="bg-[#FBF8F2] rounded-2xl max-w-md w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <h3 className="font-serif-kr text-lg font-bold">일정 추가</h3>
-                  <button
-                    type="button"
-                    onClick={() => setShowScheduleModal(false)}
-                    className="p-1"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <button type="button" onClick={() => setShowScheduleModal(false)} className="p-1"><X className="w-4 h-4" /></button>
                 </div>
                 <form onSubmit={handleAddSchedule} className="space-y-3">
-                  <input
-                    type="text"
-                    required
-                    value={scheduleForm.title}
-                    onChange={(e) =>
-                      setScheduleForm({ ...scheduleForm, title: e.target.value })
-                    }
-                    placeholder="일정 제목"
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                  />
+                  <input type="text" required value={scheduleForm.title} onChange={(e) => setScheduleForm({ ...scheduleForm, title: e.target.value })} placeholder="일정 제목" className={FIELD} />
                   <div className="grid grid-cols-2 gap-3">
-                    <input
-                      type="date"
-                      value={scheduleForm.date}
-                      onChange={(e) =>
-                        setScheduleForm({ ...scheduleForm, date: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                    />
-                    <select
-                      value={scheduleForm.category}
-                      onChange={(e) =>
-                        setScheduleForm({ ...scheduleForm, category: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                    >
-                      {Object.keys(SCHEDULE_PACKING_TEMPLATES).map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
+                    <input type="date" value={scheduleForm.date} onChange={(e) => setScheduleForm({ ...scheduleForm, date: e.target.value })} className={FIELD} />
+                    <select value={scheduleForm.category} onChange={(e) => setScheduleForm({ ...scheduleForm, category: e.target.value })} className={FIELD}>
+                      {Object.keys(SCHEDULE_PACKING_TEMPLATES).map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </div>
-                  <input
-                    type="text"
-                    value={scheduleForm.location}
-                    onChange={(e) =>
-                      setScheduleForm({ ...scheduleForm, location: e.target.value })
-                    }
-                    placeholder="장소"
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#0C1433]/15 text-sm"
-                  />
+                  <input type="text" value={scheduleForm.location} onChange={(e) => setScheduleForm({ ...scheduleForm, location: e.target.value })} placeholder="장소" className={FIELD} />
                   <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowScheduleModal(false)}
-                      className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold"
-                    >
-                      취소
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold"
-                    >
-                      저장
-                    </button>
+                    <button type="button" onClick={() => setShowScheduleModal(false)} className="px-4 py-2 rounded-xl bg-[#F5EBD7] text-xs font-bold">취소</button>
+                    <button type="submit" className="px-4 py-2 rounded-xl bg-[#172A5A] text-white text-xs font-bold">저장</button>
                   </div>
                 </form>
               </div>
@@ -3832,5 +3747,4 @@ const { useState, useEffect, useMemo, useRef } = React;
       );
     }
 
-const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(<App />);
+export default App;
