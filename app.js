@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+const { useState, useEffect, useMemo, useRef } = React;
 
     // ============================================================================
     // 실시간 검도 전광판 (흰색/빨강 클래식 방송 스타일 · 개인전 / 단체전 지원)
@@ -3745,4 +3745,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
       );
     }
 
-export default App;
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  ReactDOM.createRoot(rootEl).render(<App />);
+}
